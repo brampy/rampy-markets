@@ -1,0 +1,130 @@
+//@version=6
+// Risk On/Off regime from TradingView TechnicalRating stack
+// Suggested use: SPY Weekly (blank TF = chart) as market risk regime
+import TradingView/TechnicalRating/3 as rating
+
+indicator(
+     title      = "Risk On/Off Regime (TV Ratings)",
+     shorttitle = "Risk On/Off",
+     overlay    = false,
+     max_bars_back = 500)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_CORE = "Core"
+GRP_VIS  = "Visuals"
+GRP_ALRT = "Alerts"
+
+res = input.timeframe("", "Rating Timeframe", group = GRP_CORE,
+     tooltip = "Blank = chart timeframe. For market regime, open SPY Weekly and leave blank (or set W).")
+ratingSignal = input.string("All", "Rating is based on", options = ["MAs", "Oscillators", "All"], group = GRP_CORE)
+strongBound = input.float(0.50, "Strong Bound (ON/OFF)", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE,
+     tooltip = "Risk ON when score > bound; Risk OFF when score < -bound. TV default ~0.5.")
+useWeakBand = input.bool(false, "Use Weak Bound (neutral band)", group = GRP_CORE,
+     tooltip = "When on, |score| < Weak Bound is Neutral; Strong Bound still marks ON/OFF. Soft zone between weak and strong stays Neutral.")
+weakBound = input.float(0.25, "Weak Bound", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE,
+     tooltip = "Inner neutral band. Should be <= Strong Bound.")
+
+showHist     = input.bool(true, "Show Score Histogram", group = GRP_VIS)
+showLine     = input.bool(true, "Show Score Line", group = GRP_VIS)
+showPaneBg   = input.bool(true, "Pane Background by Regime", group = GRP_VIS)
+showChartBg  = input.bool(false, "Chart Background by Regime", group = GRP_VIS,
+     tooltip = "Uses bgcolor(..., force_overlay = true). Do NOT put force_overlay on barcolor (CE10120).")
+showLabels   = input.bool(true, "Show Regime Flip Labels", group = GRP_VIS)
+showDash     = input.bool(true, "Show Dashboard Table", group = GRP_VIS)
+
+// =============================================================================
+// OFFICIAL TV RATING
+// calcRatingAll() returns [total, oscillators, mas] in approx [-1, +1]
+// =============================================================================
+
+getSignal(float ratingTotal, float ratingOther, float ratingMA) =>
+    ratingSignal == "MAs" ? ratingMA : ratingSignal == "Oscillators" ? ratingOther : ratingTotal
+
+[ratingTotal, ratingOther, ratingMA] = request.security(syminfo.tickerid, res, rating.calcRatingAll(), barmerge.gaps_off, barmerge.lookahead_off)
+score = getSignal(ratingTotal, ratingOther, ratingMA)
+
+// Clamp weak bound so it never exceeds strong
+effWeak = useWeakBand ? math.min(weakBound, strongBound) : 0.0
+
+// =============================================================================
+// REGIME STATES
+// Risk ON  when score > strongBound
+// Risk OFF when score < -strongBound
+// Neutral  otherwise (optional weak band sharpens the inner zone visually)
+// =============================================================================
+
+riskOn  = not na(score) and score > strongBound
+riskOff = not na(score) and score < -strongBound
+// Soft zone: between weak and strong (still Neutral for state machine)
+inSoft  = useWeakBand and not na(score) and not riskOn and not riskOff and math.abs(score) >= effWeak
+neutral = not na(score) and not riskOn and not riskOff
+
+regimeStr = riskOn ? "RISK ON" : riskOff ? "RISK OFF" : "NEUTRAL"
+
+// Flip detection (bar close consensus change)
+var int prevRegime = 0  // 1 = ON, -1 = OFF, 0 = Neutral
+curRegime = riskOn ? 1 : riskOff ? -1 : 0
+flipped = curRegime != prevRegime and not na(score)
+flipToOn  = flipped and curRegime == 1
+flipToOff = flipped and curRegime == -1
+if barstate.isconfirmed
+    prevRegime := curRegime
+
+// =============================================================================
+// VISUALS
+// =============================================================================
+
+colOn     = color.new(#0D9488, 0)
+colOff    = color.new(#9F1239, 0)
+colNeu    = color.new(#64748B, 0)
+colSoft   = color.new(#CA8A04, 0)
+histCol   = riskOn ? color.new(#14B8A6, 20) : riskOff ? color.new(#E11D48, 20) : inSoft ? color.new(#CA8A04, 45) : color.new(#94A3B8, 55)
+lineCol   = riskOn ? colOn : riskOff ? colOff : inSoft ? colSoft : colNeu
+paneBgCol = riskOn ? color.new(#0D9488, 90) : riskOff ? color.new(#9F1239, 90) : inSoft ? color.new(#CA8A04, 92) : color.new(#64748B, 94)
+chartBgCol = riskOn ? color.new(#0D9488, 93) : riskOff ? color.new(#9F1239, 93) : na
+
+plot(showHist ? score : na, "Score Hist", style = plot.style_histogram, color = histCol, histbase = 0.0)
+plot(showLine ? score : na, "Score", color = lineCol, linewidth = 2)
+
+hline(strongBound, "ON bound", color = color.new(#14B8A6, 40), linestyle = hline.style_dotted)
+hline(-strongBound, "OFF bound", color = color.new(#E11D48, 40), linestyle = hline.style_dotted)
+hline(0.0, "Zero", color = color.new(#64748B, 55))
+// Weak bounds always drawn; hide via Style panel if unused (hline display cannot use runtime ternary)
+hline(weakBound, "Weak +", color = color.new(#CA8A04, 55), linestyle = hline.style_dashed)
+hline(-weakBound, "Weak -", color = color.new(#CA8A04, 55), linestyle = hline.style_dashed)
+
+bgcolor(showPaneBg ? paneBgCol : na)
+// force_overlay is valid on bgcolor / plot* — NOT on barcolor (CE10120)
+bgcolor(showChartBg ? chartBgCol : na, force_overlay = true)
+
+plotshape(showLabels and flipToOn,  title = "Risk ON",  style = shape.labelup,   location = location.bottom, color = color.new(#0D9488, 0), text = "ON",  textcolor = color.white, size = size.tiny)
+plotshape(showLabels and flipToOff, title = "Risk OFF", style = shape.labeldown, location = location.top,    color = color.new(#9F1239, 0), text = "OFF", textcolor = color.white, size = size.tiny)
+
+// Dashboard
+var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
+if showDash and barstate.islast
+    regimeCol = riskOn ? colOn : riskOff ? colOff : colNeu
+    table.cell(dash, 0, 0, "Regime", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, regimeStr, text_color = regimeCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, str.tostring(score, "#.##"), text_color = regimeCol, text_size = size.normal)
+    table.cell(dash, 0, 2, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, str.tostring(ratingMA, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Osc", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(ratingOther, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Source", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, ratingSignal, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 5, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    thrTxt = "+/-" + str.tostring(strongBound, "#.##") + (useWeakBand ? " (w " + str.tostring(effWeak, "#.##") + ")" : "")
+    table.cell(dash, 1, 5, thrTxt, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+
+// =============================================================================
+// ALERTS
+// =============================================================================
+
+alertcondition(riskOn and not riskOn[1],  title = "Risk ON",  message = "Risk ON: TechnicalRating above strong bound")
+alertcondition(riskOff and not riskOff[1], title = "Risk OFF", message = "Risk OFF: TechnicalRating below -strong bound")
+alertcondition(flipToOn or flipToOff,      title = "Regime Flip", message = "Risk regime flipped (ON/OFF)")

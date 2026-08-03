@@ -1,0 +1,146 @@
+//@version=6
+// TRSv549 - merged strategy
+// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
+// Risk:    TRSv549 filters (flat-only, cooldown, optional HMA trend, flip, ATR exits)
+import TradingView/TechnicalRating/3 as rating
+
+strategy(
+     title                   = "TRSv549 Technical Ratings (TV Library)",
+     shorttitle              = "TRSv549",
+     overlay                 = true,
+     pyramiding              = 0,
+     process_orders_on_close = true,
+     calc_on_every_tick      = false,
+     default_qty_type        = strategy.percent_of_equity,
+     default_qty_value       = 25,
+     commission_type         = strategy.commission.percent,
+     commission_value        = 0.05,
+     initial_capital         = 10000,
+     max_bars_back           = 500)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_CORE   = "Core"
+GRP_RISK   = "Risk / Exits"
+GRP_FILTER = "Filters"
+GRP_VIS    = "Visuals"
+
+res = input.timeframe("", "Indicator Timeframe", group = GRP_CORE, tooltip = "Blank = chart timeframe.")
+ratingSignal = input.string("All", "Rating is based on", options = ["MAs", "Oscillators", "All"], group = GRP_CORE)
+strongBound = input.float(0.50, "Strong Bound", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE, tooltip = "Enter when abs(rating) exceeds this. TV default is 0.5.")
+hmaPeriod = input.int(14, "Trend HMA Period", minval = 2, group = GRP_CORE)
+
+Use_Only_Buy  = input.bool(false, "Longs Only",  group = GRP_CORE)
+Use_Only_Sell = input.bool(false, "Shorts Only", group = GRP_CORE)
+
+Use_ATR_SL_TP   = input.bool(true, "Use ATR Stops", group = GRP_RISK)
+atrLen          = input.int(14, "ATR Length", minval = 1, group = GRP_RISK)
+slMult          = input.float(2.0, "Stop Loss (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+tpMult          = input.float(3.0, "Take Profit (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+Use_Trail       = input.bool(true, "Use Trailing Stop", group = GRP_RISK)
+trailActMult    = input.float(2.5, "Trail Activation (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+trailOffsetMult = input.float(1.5, "Trail Offset (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+
+Use_TrendFilter = input.bool(false, "Require HMA Trend Alignment", group = GRP_FILTER, tooltip = "Longs only above HMA; shorts only below. OFF by default.")
+Use_Cooldown    = input.bool(true, "Cooldown Between Entries", group = GRP_FILTER)
+CooldownBars    = input.int(3, "Cooldown Bars", minval = 1, group = GRP_FILTER)
+Use_Flip        = input.bool(true, "Close on Opposite Consensus", group = GRP_FILTER)
+
+ShowMarkers = input.bool(true, "Show Entry Markers", group = GRP_VIS)
+ShowDash    = input.bool(true, "Show Dashboard", group = GRP_VIS)
+ShowRating  = input.bool(true, "Show Rating Pane", group = GRP_VIS)
+
+// =============================================================================
+// OFFICIAL TV RATING
+// calcRatingAll() returns [total, oscillators, mas] in approx [-1, +1]
+// =============================================================================
+
+getSignal(float ratingTotal, float ratingOther, float ratingMA) =>
+    ratingSignal == "MAs" ? ratingMA : ratingSignal == "Oscillators" ? ratingOther : ratingTotal
+
+[ratingTotal, ratingOther, ratingMA] = request.security(syminfo.tickerid, res, rating.calcRatingAll(), barmerge.gaps_off, barmerge.lookahead_off)
+tradeSignal = getSignal(ratingTotal, ratingOther, ratingMA)
+trendHma = ta.hma(close, hmaPeriod)
+
+// =============================================================================
+// FILTERS & SIGNALS
+// =============================================================================
+
+var int lastEntryBar = na
+
+cooldownReady = not Use_Cooldown or na(lastEntryBar) or (bar_index - lastEntryBar) >= CooldownBars
+trendLongOk   = not Use_TrendFilter or (not na(trendHma) and close > trendHma)
+trendShortOk  = not Use_TrendFilter or (not na(trendHma) and close < trendHma)
+flat          = strategy.position_size == 0
+
+longSignal  = not na(tradeSignal) and tradeSignal > strongBound and trendLongOk and cooldownReady and flat and not Use_Only_Sell
+shortSignal = not na(tradeSignal) and tradeSignal < -strongBound and trendShortOk and cooldownReady and flat and not Use_Only_Buy
+
+// =============================================================================
+// EXECUTION
+// =============================================================================
+
+atrVal   = ta.atr(atrLen)
+slTicks  = Use_ATR_SL_TP ? (slMult * atrVal) / syminfo.mintick : na
+tpTicks  = Use_ATR_SL_TP ? (tpMult * atrVal) / syminfo.mintick : na
+trailAct = Use_ATR_SL_TP and Use_Trail ? (trailActMult * atrVal) / syminfo.mintick : na
+trailOff = Use_ATR_SL_TP and Use_Trail ? (trailOffsetMult * atrVal) / syminfo.mintick : na
+
+if longSignal
+    strategy.entry("Long", strategy.long)
+    lastEntryBar := bar_index
+
+if shortSignal
+    strategy.entry("Short", strategy.short)
+    lastEntryBar := bar_index
+
+if Use_ATR_SL_TP and strategy.position_size > 0
+    if Use_Trail
+        strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff)
+    else
+        strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks)
+
+if Use_ATR_SL_TP and strategy.position_size < 0
+    if Use_Trail
+        strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff)
+    else
+        strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks)
+
+if Use_Flip
+    if strategy.position_size > 0 and not na(tradeSignal) and tradeSignal < -strongBound
+        strategy.close("Long", comment = "flip")
+    if strategy.position_size < 0 and not na(tradeSignal) and tradeSignal > strongBound
+        strategy.close("Short", comment = "flip")
+
+// =============================================================================
+// VISUALS
+// =============================================================================
+
+plotshape(ShowMarkers and longSignal,  title = "Long",  style = shape.triangleup,   location = location.belowbar, color = color.new(#0D9488, 0), size = size.small)
+plotshape(ShowMarkers and shortSignal, title = "Short", style = shape.triangledown, location = location.abovebar, color = color.new(#9F1239, 0), size = size.small)
+
+plot(trendHma, title = "Trend HMA", color = color.new(#64748B, 40), linewidth = 1)
+
+bgcolor(not na(tradeSignal) and math.abs(tradeSignal) > strongBound ? (tradeSignal > 0 ? color.new(#0D9488, 93) : color.new(#9F1239, 93)) : na)
+
+plot(ShowRating ? tradeSignal : na, "Rating", color = tradeSignal > 0 ? color.new(#14B8A6, 0) : color.new(#E11D48, 0))
+// hline display must be a compile-time constant (all/none only; no ternary, no display.pane)
+hline(strongBound, "Long bound", color = color.new(#14B8A6, 50), linestyle = hline.style_dotted)
+hline(-strongBound, "Short bound", color = color.new(#E11D48, 50), linestyle = hline.style_dotted)
+hline(0.0, "Zero", color = color.new(#64748B, 60))
+
+var table dash = table.new(position.top_right, 2, 5, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
+if ShowDash and barstate.islast
+    scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < -strongBound ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
+    table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, str.tostring(tradeSignal, "#.##"), text_color = scoreCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, str.tostring(ratingMA, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 2, "Osc", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, str.tostring(ratingOther, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, "+/-" + str.tostring(strongBound, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)

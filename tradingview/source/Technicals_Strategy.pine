@@ -1,0 +1,56 @@
+//@version=6
+// TradingView official TechnicalRating library strategy (stock TV sample, lightly hardened)
+strategy(
+     title            = "Technical Ratings Strategy",
+     shorttitle       = "Technicals Strategy",
+     overlay          = true,
+     pyramiding       = 0,
+     process_orders_on_close = true,
+     default_qty_type = strategy.percent_of_equity,
+     default_qty_value = 5,
+     commission_type  = strategy.commission.percent,
+     commission_value = 0.05,
+     initial_capital  = 10000)
+
+res = input.timeframe("", title = "Indicator Timeframe")
+ratingSignal = input.string(defval = "All", title = "Rating is based on", options = ["MAs", "Oscillators", "All"])
+strongBound = input.float(0.5, "Strong bound", minval = 0.0, maxval = 1.0, step = 0.05)
+useAtrExit = input.bool(true, "Use ATR stop / trail")
+
+import TradingView/TechnicalRating/3 as rating
+
+getSignal(ratingTotal, ratingOther, ratingMA) =>
+    if ratingSignal == "MAs"
+        ratingMA
+    else if ratingSignal == "Oscillators"
+        ratingOther
+    else
+        ratingTotal
+
+[ratingTotal, ratingOther, ratingMA] = request.security(syminfo.tickerid, res, rating.calcRatingAll(), barmerge.gaps_off, barmerge.lookahead_off)
+tradeSignal = getSignal(ratingTotal, ratingOther, ratingMA)
+
+dynSLpoints(factor) =>
+    factor * ta.atr(14) / syminfo.mintick
+
+flat = strategy.position_size == 0
+
+if flat and tradeSignal > strongBound
+    strategy.entry("long", strategy.long)
+if flat and tradeSignal < -strongBound
+    strategy.entry("short", strategy.short)
+
+if useAtrExit and strategy.position_size > 0
+    strategy.exit("long-exit", from_entry = "long", loss = dynSLpoints(3), trail_points = dynSLpoints(5), trail_offset = dynSLpoints(2))
+if useAtrExit and strategy.position_size < 0
+    strategy.exit("short-exit", from_entry = "short", loss = dynSLpoints(3), trail_points = dynSLpoints(5), trail_offset = dynSLpoints(2))
+
+// Flip when consensus reverses through the opposite bound
+if strategy.position_size > 0 and tradeSignal < -strongBound
+    strategy.close("long", comment = "flip")
+if strategy.position_size < 0 and tradeSignal > strongBound
+    strategy.close("short", comment = "flip")
+
+plot(tradeSignal, "Rating", color = tradeSignal > 0 ? color.teal : color.maroon)
+hline(strongBound, "Long bound", color = color.new(color.teal, 50), linestyle = hline.style_dotted)
+hline(-strongBound, "Short bound", color = color.new(color.maroon, 50), linestyle = hline.style_dotted)

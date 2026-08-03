@@ -1,0 +1,283 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"/><title>TV scripts</title>
+<style>body{font-family:ui-sans-serif,system-ui;margin:24px;background:#0f172a;color:#e2e8f0;max-width:960px}
+h2{color:#14b8a6}button{background:#0d9488;color:#fff;border:0;padding:10px 16px;border-radius:8px;cursor:pointer}
+pre{white-space:pre-wrap;background:#1e293b;padding:14px;border-radius:8px;font-size:11px;max-height:40vh;overflow:auto}</style></head>
+<body><h1>TradingView source</h1><section><h2>Risk On/Off</h2><button onclick="copyEl(this)">Copy Risk On/Off</button><pre class="src">//@version=6
+// Risk On/Off regime from TradingView TechnicalRating stack
+// Suggested use: SPY Weekly (blank TF = chart) as market risk regime
+import TradingView/TechnicalRating/3 as rating
+
+indicator(
+     title      = "Risk On/Off Regime (TV Ratings)",
+     shorttitle = "Risk On/Off",
+     overlay    = false,
+     max_bars_back = 500)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_CORE = "Core"
+GRP_VIS  = "Visuals"
+GRP_ALRT = "Alerts"
+
+res = input.timeframe("", "Rating Timeframe", group = GRP_CORE,
+     tooltip = "Blank = chart timeframe. For market regime, open SPY Weekly and leave blank (or set W).")
+ratingSignal = input.string("All", "Rating is based on", options = ["MAs", "Oscillators", "All"], group = GRP_CORE)
+strongBound = input.float(0.50, "Strong Bound (ON/OFF)", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE,
+     tooltip = "Risk ON when score > bound; Risk OFF when score &lt; -bound. TV default ~0.5.")
+useWeakBand = input.bool(false, "Use Weak Bound (neutral band)", group = GRP_CORE,
+     tooltip = "When on, |score| &lt; Weak Bound is Neutral; Strong Bound still marks ON/OFF. Soft zone between weak and strong stays Neutral.")
+weakBound = input.float(0.25, "Weak Bound", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE,
+     tooltip = "Inner neutral band. Should be &lt;= Strong Bound.")
+
+showHist     = input.bool(true, "Show Score Histogram", group = GRP_VIS)
+showLine     = input.bool(true, "Show Score Line", group = GRP_VIS)
+showPaneBg   = input.bool(true, "Pane Background by Regime", group = GRP_VIS)
+showChartBg  = input.bool(false, "Chart Background by Regime", group = GRP_VIS,
+     tooltip = "Uses bgcolor(..., force_overlay = true). Do NOT put force_overlay on barcolor (CE10120).")
+showLabels   = input.bool(true, "Show Regime Flip Labels", group = GRP_VIS)
+showDash     = input.bool(true, "Show Dashboard Table", group = GRP_VIS)
+
+// =============================================================================
+// OFFICIAL TV RATING
+// calcRatingAll() returns [total, oscillators, mas] in approx [-1, +1]
+// =============================================================================
+
+getSignal(float ratingTotal, float ratingOther, float ratingMA) =>
+    ratingSignal == "MAs" ? ratingMA : ratingSignal == "Oscillators" ? ratingOther : ratingTotal
+
+[ratingTotal, ratingOther, ratingMA] = request.security(syminfo.tickerid, res, rating.calcRatingAll(), barmerge.gaps_off, barmerge.lookahead_off)
+score = getSignal(ratingTotal, ratingOther, ratingMA)
+
+// Clamp weak bound so it never exceeds strong
+effWeak = useWeakBand ? math.min(weakBound, strongBound) : 0.0
+
+// =============================================================================
+// REGIME STATES
+// Risk ON  when score > strongBound
+// Risk OFF when score &lt; -strongBound
+// Neutral  otherwise (optional weak band sharpens the inner zone visually)
+// =============================================================================
+
+riskOn  = not na(score) and score > strongBound
+riskOff = not na(score) and score &lt; -strongBound
+// Soft zone: between weak and strong (still Neutral for state machine)
+inSoft  = useWeakBand and not na(score) and not riskOn and not riskOff and math.abs(score) >= effWeak
+neutral = not na(score) and not riskOn and not riskOff
+
+regimeStr = riskOn ? "RISK ON" : riskOff ? "RISK OFF" : "NEUTRAL"
+
+// Flip detection (bar close consensus change)
+var int prevRegime = 0  // 1 = ON, -1 = OFF, 0 = Neutral
+curRegime = riskOn ? 1 : riskOff ? -1 : 0
+flipped = curRegime != prevRegime and not na(score)
+flipToOn  = flipped and curRegime == 1
+flipToOff = flipped and curRegime == -1
+if barstate.isconfirmed
+    prevRegime := curRegime
+
+// =============================================================================
+// VISUALS
+// =============================================================================
+
+colOn     = color.new(#0D9488, 0)
+colOff    = color.new(#9F1239, 0)
+colNeu    = color.new(#64748B, 0)
+colSoft   = color.new(#CA8A04, 0)
+histCol   = riskOn ? color.new(#14B8A6, 20) : riskOff ? color.new(#E11D48, 20) : inSoft ? color.new(#CA8A04, 45) : color.new(#94A3B8, 55)
+lineCol   = riskOn ? colOn : riskOff ? colOff : inSoft ? colSoft : colNeu
+paneBgCol = riskOn ? color.new(#0D9488, 90) : riskOff ? color.new(#9F1239, 90) : inSoft ? color.new(#CA8A04, 92) : color.new(#64748B, 94)
+chartBgCol = riskOn ? color.new(#0D9488, 93) : riskOff ? color.new(#9F1239, 93) : na
+
+plot(showHist ? score : na, "Score Hist", style = plot.style_histogram, color = histCol, histbase = 0.0)
+plot(showLine ? score : na, "Score", color = lineCol, linewidth = 2)
+
+hline(strongBound, "ON bound", color = color.new(#14B8A6, 40), linestyle = hline.style_dotted)
+hline(-strongBound, "OFF bound", color = color.new(#E11D48, 40), linestyle = hline.style_dotted)
+hline(0.0, "Zero", color = color.new(#64748B, 55))
+// Weak bounds always drawn; hide via Style panel if unused (hline display cannot use runtime ternary)
+hline(weakBound, "Weak +", color = color.new(#CA8A04, 55), linestyle = hline.style_dashed)
+hline(-weakBound, "Weak -", color = color.new(#CA8A04, 55), linestyle = hline.style_dashed)
+
+bgcolor(showPaneBg ? paneBgCol : na)
+// force_overlay is valid on bgcolor / plot* — NOT on barcolor (CE10120)
+bgcolor(showChartBg ? chartBgCol : na, force_overlay = true)
+
+plotshape(showLabels and flipToOn,  title = "Risk ON",  style = shape.labelup,   location = location.bottom, color = color.new(#0D9488, 0), text = "ON",  textcolor = color.white, size = size.tiny)
+plotshape(showLabels and flipToOff, title = "Risk OFF", style = shape.labeldown, location = location.top,    color = color.new(#9F1239, 0), text = "OFF", textcolor = color.white, size = size.tiny)
+
+// Dashboard
+var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
+if showDash and barstate.islast
+    regimeCol = riskOn ? colOn : riskOff ? colOff : colNeu
+    table.cell(dash, 0, 0, "Regime", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, regimeStr, text_color = regimeCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, str.tostring(score, "#.##"), text_color = regimeCol, text_size = size.normal)
+    table.cell(dash, 0, 2, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, str.tostring(ratingMA, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Osc", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(ratingOther, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Source", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, ratingSignal, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 5, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    thrTxt = "+/-" + str.tostring(strongBound, "#.##") + (useWeakBand ? " (w " + str.tostring(effWeak, "#.##") + ")" : "")
+    table.cell(dash, 1, 5, thrTxt, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+
+// =============================================================================
+// ALERTS
+// =============================================================================
+
+alertcondition(riskOn and not riskOn[1],  title = "Risk ON",  message = "Risk ON: TechnicalRating above strong bound")
+alertcondition(riskOff and not riskOff[1], title = "Risk OFF", message = "Risk OFF: TechnicalRating below -strong bound")
+alertcondition(flipToOn or flipToOff,      title = "Regime Flip", message = "Risk regime flipped (ON/OFF)")
+</pre></section><section><h2>TRSv549</h2><button onclick="copyEl(this)">Copy TRSv549</button><pre class="src">//@version=6
+// TRSv549 - merged strategy
+// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
+// Risk:    TRSv549 filters (flat-only, cooldown, optional HMA trend, flip, ATR exits)
+import TradingView/TechnicalRating/3 as rating
+
+strategy(
+     title                   = "TRSv549 Technical Ratings (TV Library)",
+     shorttitle              = "TRSv549",
+     overlay                 = true,
+     pyramiding              = 0,
+     process_orders_on_close = true,
+     calc_on_every_tick      = false,
+     default_qty_type        = strategy.percent_of_equity,
+     default_qty_value       = 25,
+     commission_type         = strategy.commission.percent,
+     commission_value        = 0.05,
+     initial_capital         = 10000,
+     max_bars_back           = 500)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_CORE   = "Core"
+GRP_RISK   = "Risk / Exits"
+GRP_FILTER = "Filters"
+GRP_VIS    = "Visuals"
+
+res = input.timeframe("", "Indicator Timeframe", group = GRP_CORE, tooltip = "Blank = chart timeframe.")
+ratingSignal = input.string("All", "Rating is based on", options = ["MAs", "Oscillators", "All"], group = GRP_CORE)
+strongBound = input.float(0.50, "Strong Bound", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE, tooltip = "Enter when abs(rating) exceeds this. TV default is 0.5.")
+hmaPeriod = input.int(14, "Trend HMA Period", minval = 2, group = GRP_CORE)
+
+Use_Only_Buy  = input.bool(false, "Longs Only",  group = GRP_CORE)
+Use_Only_Sell = input.bool(false, "Shorts Only", group = GRP_CORE)
+
+Use_ATR_SL_TP   = input.bool(true, "Use ATR Stops", group = GRP_RISK)
+atrLen          = input.int(14, "ATR Length", minval = 1, group = GRP_RISK)
+slMult          = input.float(2.0, "Stop Loss (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+tpMult          = input.float(3.0, "Take Profit (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+Use_Trail       = input.bool(true, "Use Trailing Stop", group = GRP_RISK)
+trailActMult    = input.float(2.5, "Trail Activation (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+trailOffsetMult = input.float(1.5, "Trail Offset (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+
+Use_TrendFilter = input.bool(false, "Require HMA Trend Alignment", group = GRP_FILTER, tooltip = "Longs only above HMA; shorts only below. OFF by default.")
+Use_Cooldown    = input.bool(true, "Cooldown Between Entries", group = GRP_FILTER)
+CooldownBars    = input.int(3, "Cooldown Bars", minval = 1, group = GRP_FILTER)
+Use_Flip        = input.bool(true, "Close on Opposite Consensus", group = GRP_FILTER)
+
+ShowMarkers = input.bool(true, "Show Entry Markers", group = GRP_VIS)
+ShowDash    = input.bool(true, "Show Dashboard", group = GRP_VIS)
+ShowRating  = input.bool(true, "Show Rating Pane", group = GRP_VIS)
+
+// =============================================================================
+// OFFICIAL TV RATING
+// calcRatingAll() returns [total, oscillators, mas] in approx [-1, +1]
+// =============================================================================
+
+getSignal(float ratingTotal, float ratingOther, float ratingMA) =>
+    ratingSignal == "MAs" ? ratingMA : ratingSignal == "Oscillators" ? ratingOther : ratingTotal
+
+[ratingTotal, ratingOther, ratingMA] = request.security(syminfo.tickerid, res, rating.calcRatingAll(), barmerge.gaps_off, barmerge.lookahead_off)
+tradeSignal = getSignal(ratingTotal, ratingOther, ratingMA)
+trendHma = ta.hma(close, hmaPeriod)
+
+// =============================================================================
+// FILTERS &amp; SIGNALS
+// =============================================================================
+
+var int lastEntryBar = na
+
+cooldownReady = not Use_Cooldown or na(lastEntryBar) or (bar_index - lastEntryBar) >= CooldownBars
+trendLongOk   = not Use_TrendFilter or (not na(trendHma) and close > trendHma)
+trendShortOk  = not Use_TrendFilter or (not na(trendHma) and close &lt; trendHma)
+flat          = strategy.position_size == 0
+
+longSignal  = not na(tradeSignal) and tradeSignal > strongBound and trendLongOk and cooldownReady and flat and not Use_Only_Sell
+shortSignal = not na(tradeSignal) and tradeSignal &lt; -strongBound and trendShortOk and cooldownReady and flat and not Use_Only_Buy
+
+// =============================================================================
+// EXECUTION
+// =============================================================================
+
+atrVal   = ta.atr(atrLen)
+slTicks  = Use_ATR_SL_TP ? (slMult * atrVal) / syminfo.mintick : na
+tpTicks  = Use_ATR_SL_TP ? (tpMult * atrVal) / syminfo.mintick : na
+trailAct = Use_ATR_SL_TP and Use_Trail ? (trailActMult * atrVal) / syminfo.mintick : na
+trailOff = Use_ATR_SL_TP and Use_Trail ? (trailOffsetMult * atrVal) / syminfo.mintick : na
+
+if longSignal
+    strategy.entry("Long", strategy.long)
+    lastEntryBar := bar_index
+
+if shortSignal
+    strategy.entry("Short", strategy.short)
+    lastEntryBar := bar_index
+
+if Use_ATR_SL_TP and strategy.position_size > 0
+    if Use_Trail
+        strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff)
+    else
+        strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks)
+
+if Use_ATR_SL_TP and strategy.position_size &lt; 0
+    if Use_Trail
+        strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff)
+    else
+        strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks)
+
+if Use_Flip
+    if strategy.position_size > 0 and not na(tradeSignal) and tradeSignal &lt; -strongBound
+        strategy.close("Long", comment = "flip")
+    if strategy.position_size &lt; 0 and not na(tradeSignal) and tradeSignal > strongBound
+        strategy.close("Short", comment = "flip")
+
+// =============================================================================
+// VISUALS
+// =============================================================================
+
+plotshape(ShowMarkers and longSignal,  title = "Long",  style = shape.triangleup,   location = location.belowbar, color = color.new(#0D9488, 0), size = size.small)
+plotshape(ShowMarkers and shortSignal, title = "Short", style = shape.triangledown, location = location.abovebar, color = color.new(#9F1239, 0), size = size.small)
+
+plot(trendHma, title = "Trend HMA", color = color.new(#64748B, 40), linewidth = 1)
+
+bgcolor(not na(tradeSignal) and math.abs(tradeSignal) > strongBound ? (tradeSignal > 0 ? color.new(#0D9488, 93) : color.new(#9F1239, 93)) : na)
+
+plot(ShowRating ? tradeSignal : na, "Rating", color = tradeSignal > 0 ? color.new(#14B8A6, 0) : color.new(#E11D48, 0))
+// hline display must be a compile-time constant (all/none only; no ternary, no display.pane)
+hline(strongBound, "Long bound", color = color.new(#14B8A6, 50), linestyle = hline.style_dotted)
+hline(-strongBound, "Short bound", color = color.new(#E11D48, 50), linestyle = hline.style_dotted)
+hline(0.0, "Zero", color = color.new(#64748B, 60))
+
+var table dash = table.new(position.top_right, 2, 5, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
+if ShowDash and barstate.islast
+    scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal &lt; -strongBound ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
+    table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, str.tostring(tradeSignal, "#.##"), text_color = scoreCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, str.tostring(ratingMA, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 2, "Osc", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, str.tostring(ratingOther, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, strategy.position_size > 0 ? "LONG" : strategy.position_size &lt; 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size &lt; 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, "+/-" + str.tostring(strongBound, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+</pre></section>
+<script>async function copyEl(btn){await navigator.clipboard.writeText(btn.parentElement.querySelector('pre.src').textContent);btn.textContent='Copied!'}</script>
+</body></html>
