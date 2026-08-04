@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><title>LinReg Channel</title>
+<style>body{font-family:ui-sans-serif,system-ui;margin:24px;background:#0f172a;color:#e2e8f0}
+button{background:#0d9488;color:#fff;border:0;padding:12px 18px;font-size:16px;border-radius:8px;cursor:pointer}
+pre{white-space:pre-wrap;background:#1e293b;padding:16px;border-radius:8px;margin-top:16px;font-size:12px;max-height:70vh;overflow:auto}
+.note{color:#94a3b8;margin:8px 0 16px}</style></head>
+<body>
+<h1>LinReg Channel</h1>
+<p class="note">Merged ChartPrime + LonesomeTheBlue · Pine v6 · replace both old scripts with this one</p>
+<button onclick="navigator.clipboard.writeText(document.getElementById('src').textContent).then(()=>this.textContent='Copied!')">Copy script</button>
+<pre id="src">//@version=6
+// LinReg Channel — merged from ChartPrime + LonesomeTheBlue
+// Core: residual-σ regression channel (Lonesome)
+// Extra: heatmap, projection, fibs, break freeze, pivot marks (ChartPrime ideas)
+indicator(
+     title           = "LinReg Channel",
+     shorttitle      = "LinReg",
+     overlay         = true,
+     max_bars_back   = 1000,
+     max_lines_count = 50,
+     max_labels_count = 10)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_CORE  = "Core"
+GRP_STYLE = "Style"
+GRP_EXTRA = "Extras"
+GRP_PROJ  = "Projection"
+
+src      = input.source(close, "Source", group = GRP_CORE)
+len      = input.int(100, "Length", minval = 10, group = GRP_CORE)
+devMult  = input.float(2.0, "Deviation (σ)", minval = 0.1, step = 0.1, group = GRP_CORE,
+     tooltip = "Channel width in residual standard deviations.")
+extendIt = input.bool(true, "Extend Channel Right", group = GRP_CORE)
+
+colUp      = input.color(#0D9488, "Up Trend", group = GRP_STYLE)
+colDn      = input.color(#9F1239, "Down Trend", group = GRP_STYLE)
+colMid     = input.color(#CA8A04, "Mid / Neutral", group = GRP_STYLE)
+colBrk     = input.color(#3B82F6, "Broken Channel", group = GRP_STYLE)
+lineW      = input.int(2, "Line Width", minval = 1, maxval = 4, group = GRP_STYLE)
+fillTransp = input.int(90, "Channel Fill Transparency", minval = 70, maxval = 97, group = GRP_STYLE)
+
+showFill   = input.bool(true, "Soft Channel Fill", group = GRP_EXTRA)
+showHeat   = input.bool(true, "Bar Heatmap", group = GRP_EXTRA,
+     tooltip = "Colors bars by position inside the channel.")
+showArrow  = input.bool(true, "Slope Direction Arrow", group = GRP_EXTRA)
+showBroken = input.bool(true, "Freeze Broken Channel", group = GRP_EXTRA)
+showFib    = input.bool(false, "Fibonacci Levels", group = GRP_EXTRA)
+showMarks  = input.bool(true, "Pivot Break Markers", group = GRP_EXTRA)
+showDash   = input.bool(true, "Dashboard", group = GRP_EXTRA)
+
+showProj = input.bool(false, "Future Projection", group = GRP_PROJ,
+     tooltip = "Shorter-window regression extended to the right.")
+projLen  = input.int(50, "Projection Length", minval = 10, group = GRP_PROJ)
+projDev  = input.float(1.0, "Projection Deviation (σ)", minval = 0.1, step = 0.1, group = GRP_PROJ)
+
+// =============================================================================
+// REGRESSION ENGINE (residual σ)
+// =============================================================================
+
+getChannel(series float source, int window) =>
+    float mid = math.sum(source, window) / window
+    float slope = ta.linreg(source, window, 0) - ta.linreg(source, window, 1)
+    float intercept = mid - slope * math.floor(window / 2) + ((1 - (window % 2)) / 2.0) * slope
+    float endy = intercept + slope * (window - 1)
+    float ss = 0.0
+    for x = 0 to window - 1
+        float fitted = slope * (window - x) + intercept
+        ss += math.pow(source[x] - fitted, 2)
+    float rms = math.sqrt(ss / window)
+    [intercept, endy, rms, slope]
+
+[yStart, yEnd, rms, slope] = getChannel(src, len)
+[pStart, pEnd, pRms, pSlope] = getChannel(src, projLen)
+
+float half    = rms * devMult
+float upStart = yStart + half
+float upEnd   = yEnd + half
+float dnStart = yStart - half
+float dnEnd   = yEnd - half
+float midNow  = yEnd
+float upNow   = upEnd
+float dnNow   = dnEnd
+
+bool slopeUp  = slope > 0
+bool slopeDn  = slope &lt; 0
+bool slopeAcc = slopeUp ? slope > slope[1] : slopeDn ? slope &lt; slope[1] : false
+color trendCol = slopeUp ? colUp : slopeDn ? colDn : colMid
+
+int outOfChannel =
+     slopeUp and close &lt; dnNow ? 0 :
+     slopeDn and close > upNow ? 2 : -1
+bool justBroke = outOfChannel != -1 and nz(outOfChannel[1], -1) == -1
+
+// =============================================================================
+// CONTINUOUS BANDS + FILL + HEAT
+// =============================================================================
+
+// Soft fill from invisible plots; crisp structure from extended lines below
+pUp  = plot(upNow,  "Upper", color = na, editable = false)
+pMid = plot(midNow, "Mid",   color = na, editable = false)
+pDn  = plot(dnNow,  "Lower", color = na, editable = false)
+fill(pUp, pMid, color = showFill ? color.new(colUp, fillTransp) : na, title = "Upper Fill")
+fill(pMid, pDn, color = showFill ? color.new(colDn, fillTransp) : na, title = "Lower Fill")
+
+float heatPos = (close - dnNow) / math.max(upNow - dnNow, syminfo.mintick)
+heatPos := math.min(math.max(heatPos, 0.0), 1.0)
+color heatCol =
+     heatPos >= 0.5 ?
+          color.from_gradient(heatPos, 0.5, 1.0, colMid, colUp) :
+          color.from_gradient(heatPos, 0.0, 0.5, colDn, colMid)
+barcolor(showHeat ? heatCol : na)
+
+bool markLo = showMarks and not na(ta.pivotlow(3, 3)) and close &lt; dnNow
+bool markHi = showMarks and not na(ta.pivothigh(3, 3)) and close > upNow
+plotshape(markLo, title = "Break Low",  style = shape.diamond, location = location.belowbar, color = colUp, size = size.tiny)
+plotshape(markHi, title = "Break High", style = shape.diamond, location = location.abovebar, color = colDn, size = size.tiny)
+
+// =============================================================================
+// LINE HELPERS
+// =============================================================================
+
+f_replace(line oldLn, int x1, float y1, int x2, float y2, color col, string sty, int w, bool extRight) =>
+    if not na(oldLn)
+        line.delete(oldLn)
+    line.new(
+         x1 = x1, y1 = y1, x2 = x2, y2 = y2,
+         color = col,
+         style = sty == "solid" ? line.style_solid : sty == "dashed" ? line.style_dashed : line.style_dotted,
+         width = w,
+         extend = extRight ? extend.right : extend.none)
+
+var line lnUp = na
+var line lnMid = na
+var line lnDn = na
+var line lnBrkUp = na
+var line lnBrkMid = na
+var line lnBrkDn = na
+var line lnFib0 = na
+var line lnFib1 = na
+var line lnFib2 = na
+var line lnFib3 = na
+var line lnPUp = na
+var line lnPMid = na
+var line lnPDn = na
+var label dirLab = na
+
+// Freeze broken channel on the break bar (keeps last structural failure)
+if showBroken and justBroke
+    int bx1 = bar_index - (len - 1)
+    int bx2 = bar_index
+    if outOfChannel == 0
+        lnBrkDn := f_replace(lnBrkDn, bx1, dnStart, bx2, dnEnd, colBrk, "dotted", lineW, false)
+    if outOfChannel == 2
+        lnBrkUp := f_replace(lnBrkUp, bx1, upStart, bx2, upEnd, colBrk, "dotted", lineW, false)
+    lnBrkMid := f_replace(lnBrkMid, bx1, yStart, bx2, yEnd, colBrk, "dotted", 1, false)
+
+if barstate.islast
+    int x1 = bar_index - (len - 1)
+    int x2 = bar_index
+
+    lnUp  := f_replace(lnUp,  x1, upStart, x2, upEnd, color.new(trendCol, 25), "dashed", lineW, extendIt)
+    lnMid := f_replace(lnMid, x1, yStart,  x2, yEnd,  trendCol, "solid", lineW, extendIt)
+    lnDn  := f_replace(lnDn,  x1, dnStart, x2, dnEnd, color.new(trendCol, 25), "dashed", lineW, extendIt)
+
+    if showFib
+        float spanS = upStart - dnStart
+        float spanE = upEnd - dnEnd
+        lnFib0 := f_replace(lnFib0, x1, dnStart + spanS * 0.236, x2, dnEnd + spanE * 0.236, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib1 := f_replace(lnFib1, x1, dnStart + spanS * 0.382, x2, dnEnd + spanE * 0.382, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib2 := f_replace(lnFib2, x1, dnStart + spanS * 0.618, x2, dnEnd + spanE * 0.618, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib3 := f_replace(lnFib3, x1, dnStart + spanS * 0.786, x2, dnEnd + spanE * 0.786, color.new(trendCol, 55), "dotted", 1, extendIt)
+    else
+        if not na(lnFib0)
+            line.delete(lnFib0)
+            lnFib0 := na
+        if not na(lnFib1)
+            line.delete(lnFib1)
+            lnFib1 := na
+        if not na(lnFib2)
+            line.delete(lnFib2)
+            lnFib2 := na
+        if not na(lnFib3)
+            line.delete(lnFib3)
+            lnFib3 := na
+
+    if showProj
+        float pHalf = pRms * projDev
+        int px1 = bar_index - (projLen - 1)
+        color pCol = pSlope > 0 ? colUp : pSlope &lt; 0 ? colDn : colMid
+        lnPUp  := f_replace(lnPUp,  px1, pStart + pHalf, x2, pEnd + pHalf, color.new(pCol, 45), "dotted", 1, true)
+        lnPMid := f_replace(lnPMid, px1, pStart,          x2, pEnd,          color.new(pCol, 30), "dashed", 1, true)
+        lnPDn  := f_replace(lnPDn,  px1, pStart - pHalf, x2, pEnd - pHalf, color.new(pCol, 45), "dotted", 1, true)
+    else
+        if not na(lnPUp)
+            line.delete(lnPUp)
+            lnPUp := na
+        if not na(lnPMid)
+            line.delete(lnPMid)
+            lnPMid := na
+        if not na(lnPDn)
+            line.delete(lnPDn)
+            lnPDn := na
+
+    if showArrow
+        string arrowTxt = slopeUp ? (slopeAcc ? "⇑" : "⇗") : slopeDn ? (slopeAcc ? "⇓" : "⇘") : "⇒"
+        float labY = slopeUp ? dnStart : slopeDn ? upStart : yStart
+        if not na(dirLab)
+            label.delete(dirLab)
+        dirLab := label.new(
+             x = x1, y = labY, text = arrowTxt,
+             color = color.new(chart.bg_color, 100),
+             textcolor = trendCol,
+             style = label.style_label_center,
+             size = size.normal)
+    else if not na(dirLab)
+        label.delete(dirLab)
+        dirLab := na
+
+// =============================================================================
+// DASHBOARD
+// =============================================================================
+
+var table dash = table.new(position.top_right, 2, 4, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
+if showDash and barstate.islast
+    string dirStr = slopeUp ? "UP" : slopeDn ? "DOWN" : "FLAT"
+    string accStr = slopeAcc ? "accelerating" : "slowing"
+    table.cell(dash, 0, 0, "Slope", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, dirStr, text_color = trendCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "Accel", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, accStr, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 2, "σ", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, str.tostring(rms, format.mintick), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(heatPos * 100, "#.#") + "%", text_color = heatCol, text_size = size.small)
+
+// =============================================================================
+// ALERTS
+// =============================================================================
+
+bool trendFlipUp = math.sign(slope) != math.sign(slope[1]) and slopeUp
+bool trendFlipDn = math.sign(slope) != math.sign(slope[1]) and slopeDn
+
+alertcondition(justBroke, title = "Channel Broken", message = "LinReg channel broken against trend")
+alertcondition(trendFlipUp, title = "Up Trend", message = "LinReg slope flipped UP")
+alertcondition(trendFlipDn, title = "Down Trend", message = "LinReg slope flipped DOWN")
+alertcondition(markLo, title = "Pivot Break Low", message = "Pivot low break below LinReg channel")
+alertcondition(markHi, title = "Pivot Break High", message = "Pivot high break above LinReg channel")
+</pre>
+</body></html>

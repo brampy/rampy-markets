@@ -32,7 +32,8 @@ showLine     = input.bool(true, "Show Score Line", group = GRP_VIS)
 showPaneBg   = input.bool(true, "Pane Background by Regime", group = GRP_VIS)
 showChartBg  = input.bool(false, "Chart Background by Regime", group = GRP_VIS,
      tooltip = "Uses bgcolor(..., force_overlay = true). Do NOT put force_overlay on barcolor (CE10120).")
-showLabels   = input.bool(true, "Show Regime Flip Labels", group = GRP_VIS)
+showArrows   = input.bool(true, "Show Risk ON/OFF Arrows", group = GRP_VIS,
+     tooltip = "Up arrow = Risk ON flip; down arrow = Risk OFF flip. Drawn on the main chart.")
 showDash     = input.bool(true, "Show Dashboard Table", group = GRP_VIS)
 
 // =============================================================================
@@ -100,8 +101,9 @@ bgcolor(showPaneBg ? paneBgCol : na)
 // force_overlay is valid on bgcolor / plot* — NOT on barcolor (CE10120)
 bgcolor(showChartBg ? chartBgCol : na, force_overlay = true)
 
-plotshape(showLabels and flipToOn,  title = "Risk ON",  style = shape.labelup,   location = location.bottom, color = color.new(#0D9488, 0), text = "ON",  textcolor = color.white, size = size.tiny)
-plotshape(showLabels and flipToOff, title = "Risk OFF", style = shape.labeldown, location = location.top,    color = color.new(#9F1239, 0), text = "OFF", textcolor = color.white, size = size.tiny)
+// Up = Risk ON, Down = Risk OFF (force_overlay OK on plotshape; never on barcolor)
+plotshape(showArrows and flipToOn,  title = "Risk ON ▲",  style = shape.triangleup,   location = location.belowbar, color = color.new(#0D9488, 0), size = size.small, force_overlay = true)
+plotshape(showArrows and flipToOff, title = "Risk OFF ▼", style = shape.triangledown, location = location.abovebar, color = color.new(#9F1239, 0), size = size.small, force_overlay = true)
 
 // Dashboard
 var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
