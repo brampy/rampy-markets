@@ -2,14 +2,15 @@
 <html lang="en"><head><meta charset="utf-8"/><title>TRSv549</title>
 <style>body{font-family:ui-sans-serif,system-ui;margin:24px;background:#0f172a;color:#e2e8f0}
 button{background:#0d9488;color:#fff;border:0;padding:12px 18px;font-size:16px;border-radius:8px;cursor:pointer}
-pre{white-space:pre-wrap;background:#1e293b;padding:16px;border-radius:8px;margin-top:16px;font-size:12px;max-height:70vh;overflow:auto}</style></head>
+pre{white-space:pre-wrap;background:#1e293b;padding:16px;border-radius:8px;margin-top:16px;font-size:12px;max-height:70vh;overflow:auto}
+.note{color:#94a3b8}</style></head>
 <body><h1>TRSv549</h1>
-<p>CE10068-safe hlines (display.all only).</p>
+<p class="note">Exit Mode: Off · ATR · Fixed $</p>
 <button onclick="navigator.clipboard.writeText(document.getElementById('src').textContent).then(()=>this.textContent='Copied!')">Copy script</button>
 <pre id="src">//@version=6
 // TRSv549 - merged strategy
 // Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
-// Risk:    TRSv549 filters (flat-only, cooldown, optional HMA trend, flip, ATR exits)
+// Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off
 import TradingView/TechnicalRating/3 as rating
 
 strategy(
@@ -32,6 +33,8 @@ strategy(
 
 GRP_CORE   = "Core"
 GRP_RISK   = "Risk / Exits"
+GRP_ATR    = "ATR Exits"
+GRP_MONEY  = "Fixed $ Exits"
 GRP_FILTER = "Filters"
 GRP_VIS    = "Visuals"
 
@@ -43,13 +46,21 @@ hmaPeriod = input.int(14, "Trend HMA Period", minval = 2, group = GRP_CORE)
 Use_Only_Buy  = input.bool(false, "Longs Only",  group = GRP_CORE)
 Use_Only_Sell = input.bool(false, "Shorts Only", group = GRP_CORE)
 
-Use_ATR_SL_TP   = input.bool(true, "Use ATR Stops", group = GRP_RISK)
-atrLen          = input.int(14, "ATR Length", minval = 1, group = GRP_RISK)
-slMult          = input.float(2.0, "Stop Loss (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
-tpMult          = input.float(3.0, "Take Profit (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
-Use_Trail       = input.bool(true, "Use Trailing Stop", group = GRP_RISK)
-trailActMult    = input.float(2.5, "Trail Activation (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
-trailOffsetMult = input.float(1.5, "Trail Offset (xATR)", minval = 0.1, step = 0.1, group = GRP_RISK)
+exitMode = input.string("ATR", "Exit Mode", options = ["Off", "ATR", "Fixed $"], group = GRP_RISK,
+     tooltip = "ATR = multiples of ATR. Fixed $ = dollar stop/target converted to ticks from position size (adolgov method).")
+
+atrLen          = input.int(14, "ATR Length", minval = 1, group = GRP_ATR)
+slMult          = input.float(2.0, "Stop Loss (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+tpMult          = input.float(3.0, "Take Profit (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+Use_Trail       = input.bool(true, "Use Trailing Stop", group = GRP_ATR)
+trailActMult    = input.float(2.5, "Trail Activation (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+trailOffsetMult = input.float(1.5, "Trail Offset (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+
+tpMoney = input.float(200.0, "Take Profit $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
+slMoney = input.float(100.0, "Stop Loss $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
+useMoneyTrail = input.bool(false, "Use $ Trailing Stop", group = GRP_MONEY)
+trailActMoney = input.float(150.0, "Trail Activation $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
+trailOffMoney = input.float(75.0, "Trail Offset $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
 
 Use_TrendFilter = input.bool(false, "Require HMA Trend Alignment", group = GRP_FILTER, tooltip = "Longs only above HMA; shorts only below. OFF by default.")
 Use_Cooldown    = input.bool(true, "Cooldown Between Entries", group = GRP_FILTER)
@@ -57,12 +68,12 @@ CooldownBars    = input.int(3, "Cooldown Bars", minval = 1, group = GRP_FILTER)
 Use_Flip        = input.bool(true, "Close on Opposite Consensus", group = GRP_FILTER)
 
 ShowMarkers = input.bool(true, "Show Entry Markers", group = GRP_VIS)
+ShowLevels  = input.bool(true, "Show SL / TP Levels", group = GRP_VIS)
 ShowDash    = input.bool(true, "Show Dashboard", group = GRP_VIS)
 ShowRating  = input.bool(true, "Show Rating Pane", group = GRP_VIS)
 
 // =============================================================================
 // OFFICIAL TV RATING
-// calcRatingAll() returns [total, oscillators, mas] in approx [-1, +1]
 // =============================================================================
 
 getSignal(float ratingTotal, float ratingOther, float ratingMA) =>
@@ -87,14 +98,40 @@ longSignal  = not na(tradeSignal) and tradeSignal > strongBound and trendLongOk 
 shortSignal = not na(tradeSignal) and tradeSignal &lt; -strongBound and trendShortOk and cooldownReady and flat and not Use_Only_Buy
 
 // =============================================================================
-// EXECUTION
+// EXIT SIZING — ATR ticks or Fixed-$ → ticks
+// money / pointvalue / abs(qty) / mintick  (adolgov)
 // =============================================================================
 
-atrVal   = ta.atr(atrLen)
-slTicks  = Use_ATR_SL_TP ? (slMult * atrVal) / syminfo.mintick : na
-tpTicks  = Use_ATR_SL_TP ? (tpMult * atrVal) / syminfo.mintick : na
-trailAct = Use_ATR_SL_TP and Use_Trail ? (trailActMult * atrVal) / syminfo.mintick : na
-trailOff = Use_ATR_SL_TP and Use_Trail ? (trailOffsetMult * atrVal) / syminfo.mintick : na
+moneyToTicks(float money) =>
+    strategy.position_size != 0 ? (money / syminfo.pointvalue / math.abs(strategy.position_size)) / syminfo.mintick : na
+
+atrVal = ta.atr(atrLen)
+
+float slTicks = na
+float tpTicks = na
+float trailAct = na
+float trailOff = na
+bool useExits = exitMode != "Off"
+bool useTrail = false
+
+if exitMode == "ATR"
+    slTicks  := (slMult * atrVal) / syminfo.mintick
+    tpTicks  := (tpMult * atrVal) / syminfo.mintick
+    useTrail := Use_Trail
+    if Use_Trail
+        trailAct := (trailActMult * atrVal) / syminfo.mintick
+        trailOff := (trailOffsetMult * atrVal) / syminfo.mintick
+else if exitMode == "Fixed $"
+    slTicks  := moneyToTicks(slMoney)
+    tpTicks  := moneyToTicks(tpMoney)
+    useTrail := useMoneyTrail
+    if useMoneyTrail
+        trailAct := moneyToTicks(trailActMoney)
+        trailOff := moneyToTicks(trailOffMoney)
+
+// =============================================================================
+// EXECUTION
+// =============================================================================
 
 if longSignal
     strategy.entry("Long", strategy.long)
@@ -104,14 +141,14 @@ if shortSignal
     strategy.entry("Short", strategy.short)
     lastEntryBar := bar_index
 
-if Use_ATR_SL_TP and strategy.position_size > 0
-    if Use_Trail
+if useExits and strategy.position_size > 0
+    if useTrail
         strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff)
     else
         strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks)
 
-if Use_ATR_SL_TP and strategy.position_size &lt; 0
-    if Use_Trail
+if useExits and strategy.position_size &lt; 0
+    if useTrail
         strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff)
     else
         strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks)
@@ -134,12 +171,26 @@ plot(trendHma, title = "Trend HMA", color = color.new(#64748B, 40), linewidth = 
 bgcolor(not na(tradeSignal) and math.abs(tradeSignal) > strongBound ? (tradeSignal > 0 ? color.new(#0D9488, 93) : color.new(#9F1239, 93)) : na)
 
 plot(ShowRating ? tradeSignal : na, "Rating", color = tradeSignal > 0 ? color.new(#14B8A6, 0) : color.new(#E11D48, 0))
-// CE10068: hline.display must be literal display.all or display.none (no pane, no ternary)
+// CE10068: hline.display must be literal display.all or display.none
 hline(strongBound, "Long bound", color = color.new(#14B8A6, 50), linestyle = hline.style_dotted, display = display.all)
 hline(-strongBound, "Short bound", color = color.new(#E11D48, 50), linestyle = hline.style_dotted, display = display.all)
 hline(0.0, "Zero", color = color.new(#64748B, 60), display = display.all)
 
-var table dash = table.new(position.top_right, 2, 5, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
+// Live SL / TP price levels from tick distances (adolgov debug style)
+ticksToPrice(float ticks) =>
+    na(ticks) or strategy.position_size == 0 ? na : strategy.position_avg_price + ticks * math.sign(strategy.position_size) * syminfo.mintick
+
+float tpPrice = useExits and ShowLevels ? ticksToPrice(tpTicks) : na
+float slPrice = useExits and ShowLevels ? ticksToPrice(-slTicks) : na
+float avgPrice = useExits and ShowLevels and strategy.position_size != 0 ? strategy.position_avg_price : na
+
+pp  = plot(tpPrice, "Take Profit", color = color.new(#0D9488, 0), style = plot.style_linebr, linewidth = 2)
+lp  = plot(slPrice, "Stop Loss",   color = color.new(#9F1239, 0), style = plot.style_linebr, linewidth = 2)
+avg = plot(avgPrice, "Avg Entry",  color = color.new(#F8FAFC, 40), style = plot.style_linebr, linewidth = 1)
+fill(pp, avg, color = color.new(#0D9488, 88), title = "TP Zone")
+fill(avg, lp, color = color.new(#9F1239, 88), title = "SL Zone")
+
+var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
 if ShowDash and barstate.islast
     scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal &lt; -strongBound ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
     table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
@@ -150,6 +201,8 @@ if ShowDash and barstate.islast
     table.cell(dash, 1, 2, str.tostring(ratingOther, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 3, strategy.position_size > 0 ? "LONG" : strategy.position_size &lt; 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size &lt; 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 0, 4, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 4, "+/-" + str.tostring(strongBound, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Exit", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, exitMode, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 5, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 5, "+/-" + str.tostring(strongBound, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
 </pre></body></html>
