@@ -10,8 +10,18 @@ const TYPES = [
   },
   {
     id: "cluster_peers",
-    title: "Peer cluster",
+    title: "Congress peer cluster",
     blurb: "Multiple members trade the same ticker within a short window.",
+  },
+  {
+    id: "cluster_corporate",
+    title: "Corporate Form 4 cluster",
+    blurb: "Multiple officers/directors file Form 4s in the same name/window.",
+  },
+  {
+    id: "congress_corporate_coincident",
+    title: "Congress ↔ corporate",
+    blurb: "STOCK Act PTR and Form 4 land on the same ticker in a tight window.",
   },
   {
     id: "bill_proximity",
@@ -40,10 +50,12 @@ export default function NexusPage() {
     <div>
       <h1 style={{ marginTop: 0 }}>Nexus feed</h1>
       <p style={{ color: "#a8b6c7", maxWidth: 720 }}>
-        Planned surface for{" "}
-        <strong>possible links</strong> between STOCK Act disclosures and
-        committees, bills, peer clusters, and curated events. Automated
-        associations for research — not proof of illegal insider trading. See{" "}
+        Planned surface for <strong>possible links</strong> between STOCK Act
+        disclosures, <strong>SEC Form 4</strong> insider filings, committees,
+        bills, and curated events. Technical flags (52w, breakouts, RVOL,
+        lag-moved) attach on the trade row — see{" "}
+        <code>docs/TECHNICAL_FLAGS.md</code>. Automated associations for
+        research — not proof of illegal insider trading. See{" "}
         <code>docs/NEXUS.md</code>.
       </p>
       <div

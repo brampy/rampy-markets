@@ -59,6 +59,9 @@ export function AppShell({
         <Link href="/nexus" style={link}>
           Nexuses
         </Link>
+        <Link href="/news" style={link}>
+          News
+        </Link>
         <Link href="/themes/rare-earths" style={link}>
           Rare Earths
         </Link>
