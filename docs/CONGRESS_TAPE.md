@@ -45,6 +45,18 @@ Not a Quiver competitor: official filings, **your** themes, flexible grid + **ne
 - [ ] Saved views + alerts
 - [ ] Auth / Tailscale-only deploy
 
+## Authoring / tooling note
+
+Owner has **Adobe Dreamweaver**. That matters for:
+
+| Good fit | Poor fit |
+|----------|----------|
+| Static HTML/CSS handouts, simple landing pages, exported tables | This app: **Next.js + React + TypeScript** (`congress-tape/`) |
+| Editing markdown-adjacent static mirrors if we generate them | Live Explorer, Drizzle/SQLite, TanStack grid, nexus detectors |
+| Visual tweak of a one-off HTML report | Day-to-day product development (prefer Cursor / VS Code + `npm run dev`) |
+
+**Implication:** Disclosure Tape stays Next.js. Dreamweaver is available for optional static handouts later — **not a requirement** for MVP. No Dreamweaver workflow planned until asked.
+
 ## Themes (v1 seed)
 
 | Theme | Seed tickers |
