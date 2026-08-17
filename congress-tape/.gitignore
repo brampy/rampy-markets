@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+.next/
+out/
+dist/
+
+# Local DB / secrets
+*.db
+*.db-*
+.env
+.env.local
+.data/
+*.tsbuildinfo
+
+# OS / editor
+.DS_Store
+*.log
