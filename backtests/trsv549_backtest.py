@@ -681,7 +681,9 @@ def simulate(
             gross = (entry_price - price) * qty
             cash = cash - qty * price - fee
         pnl = gross - fee - fee_rate * qty * entry_price
-        price_return = (price / entry_price - 1.0) if side == "long" else (entry_price / price - 1.0)
+        # Simple return on entry notional: (exit - entry) / entry for a long,
+        # (entry - exit) / entry for a short. Same sign as gross P&L.
+        price_return = (price - entry_price) / entry_price if side == "long" else (entry_price - price) / entry_price
         trades.append(
             {
                 "side": side,
@@ -744,7 +746,14 @@ def simulate(
         atr_i = float(atr_values[i]) if np.isfinite(atr_values[i]) else np.nan
 
         # 1. Fills of orders that already existed, using this bar's range.
+        # A carried position with no live bracket (the arming week, or exit mode
+        # Off) is still exposed to this week's open/high/low. Mark that path
+        # here so the intraweek drawdown is not only the bars a stop can fill.
+        carried_shares = shares
+        carried_cash = cash
+        walked_range = False
         if shares != 0.0 and bracket is not None:
+            walked_range = True
             direction = 1 if shares > 0 else -1
             fill, reason, visited = _walk_exit(o, h, l, c, entry_price, bracket, direction, close_only=False)
             for price in visited:
@@ -752,6 +761,9 @@ def simulate(
             if fill is not None:
                 close_position(i, fill, reason)
                 note_path_dd(i, cash)
+        elif carried_shares != 0.0:
+            for price in (o, h, l):
+                note_path_dd(i, _mark(carried_cash, carried_shares, price))
 
         shares_at_script = shares
         cooldown_ok = (not use_cooldown) or last_entry_i is None or (i - last_entry_i) >= cooldown_bars

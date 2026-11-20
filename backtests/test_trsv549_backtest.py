@@ -189,6 +189,34 @@ class StrategyTests(unittest.TestCase):
         self.assertAlmostEqual(result["trades"][0]["exit_price"], 103.0)
         self.assertEqual(result["trades"][0]["exit_i"], 2)
 
+    def test_short_price_return_is_simple_return_on_entry(self):
+        # Covering 100 at 80 is a 20% gain on the entry notional, not 25%.
+        rating = [-0.8, 0.9]
+        close = [100.0, 80.0]
+        result = self._run(rating, close, exit_mode="Off", qty_pct=100, use_cooldown=False)
+        trade = result["trades"][0]
+        self.assertEqual(trade["side"], "short")
+        self.assertAlmostEqual(trade["price_return"], 0.20)
+        self.assertAlmostEqual(trade["pnl"], 100.0 * 20.0)
+
+        losing = self._run([-0.8, 0.9], [100.0, 110.0], exit_mode="Off", qty_pct=100, use_cooldown=False)
+        self.assertAlmostEqual(losing["trades"][0]["price_return"], -0.10)
+
+    def test_path_drawdown_includes_weeks_without_a_bracket(self):
+        # Exit mode Off never arms a stop, but a carried long still sees the low.
+        rating = [0.8, 0.8]
+        result = self._run(
+            rating,
+            close=[100.0, 100.0],
+            open_=[100.0, 100.0],
+            high=[100.0, 100.0],
+            low=[100.0, 50.0],
+            exit_mode="Off",
+            qty_pct=100,
+        )
+        self.assertAlmostEqual(result["max_dd_close"], 0.0)
+        self.assertAlmostEqual(result["max_dd_path"], -0.5)
+
     def test_percent_of_equity_and_commission(self):
         rating = [0.8]
         result = bt.simulate(
