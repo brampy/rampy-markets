@@ -1,0 +1,325 @@
+//@version=6
+// TRSv550 - merged strategy
+// Previous revision: TRSv549.pine (unchanged).
+// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
+// Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off
+// v550: arm stop/TP on the entry bar, freeze ATR at entry, confirmed HTF ratings,
+//       cooldown from the last exit as well as the last entry, slippage and
+//       fill-timing inputs, trail/direction validation, entry/exit alerts.
+// Order-fill alerts use each order's alert_message. Create the alert on
+// "Order fills and alert() function calls" (or both channels separately).
+//@strategy_alert_message {{strategy.order.alert_message}}
+import TradingView/TechnicalRating/3 as rating
+
+// Slippage and fill timing are strategy() arguments, so these inputs have to
+// be declared first. Defaults match TRSv549: fill at the signal bar's close, no slippage.
+GRP_EXEC = "Execution"
+fillOnClose = input.bool(true, "Fill Market Orders on Close", group = GRP_EXEC,
+     tooltip = "On (default) matches TRSv549: market orders fill at the signal bar's close. Off fills them at the next bar's open, which is closer to acting on a closed-bar alert at the next session.")
+slipTicks = input.int(0, "Slippage (ticks)", minval = 0, group = GRP_EXEC,
+     tooltip = "Ticks added against market and stop fills. Default 0 matches TRSv549. 2 is a modest live allowance. This sets the strategy slippage property.")
+
+strategy(
+     title                   = "TRSv550 Technical Ratings (TV Library)",
+     shorttitle              = "TRSv550",
+     overlay                 = true,
+     pyramiding              = 0,
+     process_orders_on_close = fillOnClose,
+     calc_on_every_tick      = false,
+     default_qty_type        = strategy.percent_of_equity,
+     default_qty_value       = 25,
+     commission_type         = strategy.commission.percent,
+     commission_value        = 0.05,
+     slippage                = slipTicks,
+     initial_capital         = 10000,
+     max_bars_back           = 500)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_CORE   = "Core"
+GRP_RISK   = "Risk / Exits"
+GRP_ATR    = "ATR Exits"
+GRP_MONEY  = "Fixed $ Exits"
+GRP_FILTER = "Filters"
+GRP_VIS    = "Visuals"
+GRP_ALRT   = "Alerts"
+
+res = input.timeframe("", "Indicator Timeframe", group = GRP_CORE,
+     tooltip = "Blank = chart timeframe (same bar as TRSv549). A higher timeframe uses the previous confirmed bar so the rating does not repaint.")
+ratingSignal = input.string("All", "Rating is based on", options = ["MAs", "Oscillators", "All"], group = GRP_CORE)
+strongBound = input.float(0.50, "Strong Bound", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_CORE, tooltip = "Enter when abs(rating) exceeds this. TV default is 0.5.")
+hmaPeriod = input.int(14, "Trend HMA Period", minval = 2, group = GRP_CORE)
+
+Use_Only_Buy  = input.bool(false, "Longs Only",  group = GRP_CORE)
+Use_Only_Sell = input.bool(false, "Shorts Only", group = GRP_CORE)
+
+exitMode = input.string("ATR", "Exit Mode", options = ["Off", "ATR", "Fixed $"], group = GRP_RISK,
+     tooltip = "ATR = multiples of ATR. Fixed $ = dollar stop/target converted to ticks from position size (adolgov method).")
+
+atrLen          = input.int(14, "ATR Length", minval = 1, group = GRP_ATR)
+slMult          = input.float(2.0, "Stop Loss (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+tpMult          = input.float(3.0, "Take Profit (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+Use_Trail       = input.bool(true, "Use Trailing Stop", group = GRP_ATR)
+trailActMult    = input.float(2.5, "Trail Activation (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR,
+     tooltip = "Must be below Take Profit (xATR) while the trail is on, or the script stops. The trail can only engage before the target.")
+trailOffsetMult = input.float(1.5, "Trail Offset (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
+
+tpMoney = input.float(200.0, "Take Profit $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
+slMoney = input.float(100.0, "Stop Loss $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
+useMoneyTrail = input.bool(false, "Use $ Trailing Stop", group = GRP_MONEY)
+trailActMoney = input.float(150.0, "Trail Activation $$", minval = 1.0, step = 10.0, group = GRP_MONEY,
+     tooltip = "Must be below Take Profit $$ while the $ trail is on, or the script stops.")
+trailOffMoney = input.float(75.0, "Trail Offset $$", minval = 1.0, step = 10.0, group = GRP_MONEY)
+
+Use_TrendFilter = input.bool(false, "Require HMA Trend Alignment", group = GRP_FILTER, tooltip = "Longs only above HMA; shorts only below. OFF by default.")
+Use_Cooldown    = input.bool(true, "Cooldown Between Entries", group = GRP_FILTER,
+     tooltip = "v550: bars are counted from the last entry and from the last exit. A stop-out cannot be re-entered until both waits have elapsed.")
+CooldownBars    = input.int(3, "Cooldown Bars", minval = 1, group = GRP_FILTER)
+Use_Flip        = input.bool(true, "Close on Opposite Consensus", group = GRP_FILTER)
+
+ShowMarkers = input.bool(true, "Show Entry Markers", group = GRP_VIS)
+ShowLevels  = input.bool(true, "Show SL / TP Levels", group = GRP_VIS)
+ShowDash    = input.bool(true, "Show Dashboard", group = GRP_VIS)
+ShowRating  = input.bool(true, "Show Rating Pane", group = GRP_VIS)
+
+warnBand = input.float(0.10, "Score Warn Band", minval = 0.0, maxval = 1.0, step = 0.01, group = GRP_ALRT,
+     tooltip = "Alert once when the score enters this distance of +Strong Bound or -Strong Bound. Default 0.10. Skipped on a bar that already sends an entry or flip alert.")
+proxAtr = input.float(0.5, "Stop/Target Warn (xATR)", minval = 0.0, step = 0.1, group = GRP_ALRT,
+     tooltip = "Alert once when close is within this many current ATRs of the frozen stop or target. Default 0.5. No alert while flat.")
+
+// v550: invalid direction or trail settings stop the script instead of trading a config that cannot do what it says.
+if Use_Only_Buy and Use_Only_Sell
+    runtime.error("Longs Only and Shorts Only cannot both be on.")
+if exitMode == "ATR" and Use_Trail and trailActMult >= tpMult
+    runtime.error("Trail activation (xATR) must be below take profit (xATR). At or beyond the target, the trail never engages.")
+if exitMode == "Fixed $" and useMoneyTrail and trailActMoney >= tpMoney
+    runtime.error("Trail activation $$ must be below take profit $$. At or beyond the target, the trail never engages.")
+
+// =============================================================================
+// OFFICIAL TV RATING
+// =============================================================================
+
+getSignal(float ratingTotal, float ratingOther, float ratingMA) =>
+    ratingSignal == "MAs" ? ratingMA : ratingSignal == "Oscillators" ? ratingOther : ratingTotal
+
+// v550: previous confirmed bar of the requested timeframe. [1] is that timeframe's
+// prior bar because this function runs inside request.security. lookahead_on makes
+// the confirmed value available from the first chart bar of the new period.
+prevRatings() =>
+    [t, o, m] = rating.calcRatingAll()
+    [t[1], o[1], m[1]]
+
+// v550: HTF only when the input is set and longer than the chart. Blank stays on
+// the chart bar, which is the TRSv549 request (lookahead off, no offset).
+// v6 in_seconds() maps months (1M = 2628003s), so a monthly input compares too.
+// The untaken ternary branch is not evaluated, so "" is never passed to in_seconds.
+int resSeconds = res == "" ? timeframe.in_seconds() : timeframe.in_seconds(res)
+bool htf = res != "" and resSeconds > timeframe.in_seconds()
+
+[liveTotal, liveOther, liveMA] = request.security(syminfo.tickerid, res, rating.calcRatingAll(), barmerge.gaps_off, barmerge.lookahead_off)
+[prevTotal, prevOther, prevMA] = request.security(syminfo.tickerid, res, prevRatings(), barmerge.gaps_off, barmerge.lookahead_on)
+float ratingTotal = htf ? prevTotal : liveTotal
+float ratingOther = htf ? prevOther : liveOther
+float ratingMA    = htf ? prevMA : liveMA
+tradeSignal = getSignal(ratingTotal, ratingOther, ratingMA)
+// ATR and the trend HMA stay on the chart timeframe, matching TRSv549.
+trendHma = ta.hma(close, hmaPeriod)
+
+// =============================================================================
+// FILTERS & SIGNALS
+// =============================================================================
+
+var int lastEntryBar = na
+
+// v550: also wait CooldownBars after the last closed trade. Counting only from
+// the entry let a stop-out re-enter on the next bar once the entry was old enough.
+// exit_bar_index is not called when nothing has closed (untaken branch).
+int lastExitBar = strategy.closedtrades > 0 ? strategy.closedtrades.exit_bar_index(strategy.closedtrades - 1) : na
+bool entryCooled = na(lastEntryBar) or bar_index - lastEntryBar >= CooldownBars
+bool exitCooled = na(lastExitBar) or bar_index - lastExitBar >= CooldownBars
+cooldownReady = not Use_Cooldown or (entryCooled and exitCooled)
+trendLongOk   = not Use_TrendFilter or (not na(trendHma) and close > trendHma)
+trendShortOk  = not Use_TrendFilter or (not na(trendHma) and close < trendHma)
+flat          = strategy.position_size == 0
+
+longSignal  = not na(tradeSignal) and tradeSignal > strongBound and trendLongOk and cooldownReady and flat and not Use_Only_Sell
+shortSignal = not na(tradeSignal) and tradeSignal < -strongBound and trendShortOk and cooldownReady and flat and not Use_Only_Buy
+flipLong    = Use_Flip and strategy.position_size > 0 and not na(tradeSignal) and tradeSignal < -strongBound
+flipShort   = Use_Flip and strategy.position_size < 0 and not na(tradeSignal) and tradeSignal > strongBound
+
+// =============================================================================
+// EXIT SIZING — ATR ticks or Fixed-$ → ticks
+// money / pointvalue / abs(qty) / mintick  (adolgov)
+// =============================================================================
+
+// Chart-timeframe ATR, same as TRSv549. Computed before the freeze below.
+atrVal = ta.atr(atrLen)
+
+// v550: freeze ATR on the signal bar. strategy.exit is re-issued while the
+// position is open; a live ATR would move the stop, target, and trail every bar.
+var float entryAtr = na
+if (longSignal or shortSignal) and not na(atrVal)
+    entryAtr := atrVal
+
+// v550: position size is still 0 on the entry bar (the fill happens after this
+// script run), so the dollar distance has to be estimated or the exit is na.
+// 25 matches default_qty_value. The next bar replaces it with the filled size.
+// A Properties-tab order-size override is not visible here; the correction uses the real size.
+float qtyForMoney = strategy.position_size != 0 ? math.abs(strategy.position_size) : strategy.equity * 25.0 / 100.0 / close
+moneyToTicks(float money, float qty) =>
+    qty > 0 ? (money / syminfo.pointvalue / qty) / syminfo.mintick : na
+
+float slTicks = na
+float tpTicks = na
+float trailAct = na
+float trailOff = na
+bool useExits = exitMode != "Off"
+bool useTrail = false
+
+if exitMode == "ATR"
+    slTicks  := (slMult * entryAtr) / syminfo.mintick
+    tpTicks  := (tpMult * entryAtr) / syminfo.mintick
+    useTrail := Use_Trail
+    if Use_Trail
+        trailAct := (trailActMult * entryAtr) / syminfo.mintick
+        trailOff := (trailOffsetMult * entryAtr) / syminfo.mintick
+else if exitMode == "Fixed $"
+    slTicks  := moneyToTicks(slMoney, qtyForMoney)
+    tpTicks  := moneyToTicks(tpMoney, qtyForMoney)
+    useTrail := useMoneyTrail
+    if useMoneyTrail
+        trailAct := moneyToTicks(trailActMoney, qtyForMoney)
+        trailOff := moneyToTicks(trailOffMoney, qtyForMoney)
+
+// =============================================================================
+// EXECUTION
+// =============================================================================
+
+if longSignal
+    strategy.entry("Long", strategy.long, alert_message = "Long entry | score " + str.tostring(tradeSignal, "#.###"))
+    lastEntryBar := bar_index
+
+if shortSignal
+    strategy.entry("Short", strategy.short, alert_message = "Short entry | score " + str.tostring(tradeSignal, "#.###"))
+    lastEntryBar := bar_index
+
+// v550: arm the exit on the signal bar, while position_size is still 0.
+// Gating on position_size waited until the next bar, and with fill-on-close
+// that stop was not active for the first bar of the trade.
+bool ticksReady = not na(slTicks) and not na(tpTicks)
+bool armLong = useExits and ticksReady and (longSignal or strategy.position_size > 0)
+bool armShort = useExits and ticksReady and (shortSignal or strategy.position_size < 0)
+
+if armLong
+    if useTrail and not na(trailAct) and not na(trailOff)
+        strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff, comment = "Long exit", alert_message = "Long exit")
+    else
+        strategy.exit("L-Exit", from_entry = "Long", loss = slTicks, profit = tpTicks, comment = "Long exit", alert_message = "Long exit")
+
+if armShort
+    if useTrail and not na(trailAct) and not na(trailOff)
+        strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks, trail_points = trailAct, trail_offset = trailOff, comment = "Short exit", alert_message = "Short exit")
+    else
+        strategy.exit("S-Exit", from_entry = "Short", loss = slTicks, profit = tpTicks, comment = "Short exit", alert_message = "Short exit")
+
+if flipLong
+    strategy.close("Long", comment = "flip", alert_message = "Long flip close | score " + str.tostring(tradeSignal, "#.###"))
+if flipShort
+    strategy.close("Short", comment = "flip", alert_message = "Short flip close | score " + str.tostring(tradeSignal, "#.###"))
+
+// =============================================================================
+// VISUALS
+// =============================================================================
+
+plotshape(ShowMarkers and longSignal,  title = "Long",  style = shape.triangleup,   location = location.belowbar, color = color.new(#0D9488, 0), size = size.small)
+plotshape(ShowMarkers and shortSignal, title = "Short", style = shape.triangledown, location = location.abovebar, color = color.new(#9F1239, 0), size = size.small)
+
+plot(trendHma, title = "Trend HMA", color = color.new(#64748B, 40), linewidth = 1)
+
+bgcolor(not na(tradeSignal) and math.abs(tradeSignal) > strongBound ? (tradeSignal > 0 ? color.new(#0D9488, 93) : color.new(#9F1239, 93)) : na)
+
+// v550: na is not bearish. `na > 0` is false, which painted the warmup line red.
+ratingColor = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > 0 ? color.new(#14B8A6, 0) : color.new(#E11D48, 0)
+plot(ShowRating ? tradeSignal : na, "Rating", color = ratingColor)
+// CE10068: hline.display must be literal display.all or display.none
+hline(strongBound, "Long bound", color = color.new(#14B8A6, 50), linestyle = hline.style_dotted, display = display.all)
+hline(-strongBound, "Short bound", color = color.new(#E11D48, 50), linestyle = hline.style_dotted, display = display.all)
+hline(0.0, "Zero", color = color.new(#64748B, 60), display = display.all)
+
+// Live SL / TP price levels from the frozen tick distances (adolgov debug style)
+ticksToPrice(float ticks) =>
+    na(ticks) or strategy.position_size == 0 ? na : strategy.position_avg_price + ticks * math.sign(strategy.position_size) * syminfo.mintick
+
+float tpPrice = useExits ? ticksToPrice(tpTicks) : na
+float slPrice = useExits ? ticksToPrice(-slTicks) : na
+float avgPrice = useExits and strategy.position_size != 0 ? strategy.position_avg_price : na
+
+pp  = plot(ShowLevels ? tpPrice : na, "Take Profit", color = color.new(#0D9488, 0), style = plot.style_linebr, linewidth = 2)
+lp  = plot(ShowLevels ? slPrice : na, "Stop Loss",   color = color.new(#9F1239, 0), style = plot.style_linebr, linewidth = 2)
+avg = plot(ShowLevels ? avgPrice : na, "Avg Entry",  color = color.new(#F8FAFC, 40), style = plot.style_linebr, linewidth = 1)
+fill(pp, avg, color = color.new(#0D9488, 88), title = "TP Zone")
+fill(avg, lp, color = color.new(#9F1239, 88), title = "SL Zone")
+
+// v550: str.tostring(na, "#.##") prints "NaN" through the rating warmup.
+fmtNum(float v) =>
+    na(v) ? "n/a" : str.tostring(v, "#.##")
+
+var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
+if ShowDash and barstate.islast
+    scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < -strongBound ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
+    table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, fmtNum(tradeSignal), text_color = scoreCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, fmtNum(ratingMA), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 2, "Osc", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, fmtNum(ratingOther), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Exit", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, exitMode, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 5, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 5, "+/-" + str.tostring(strongBound, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+
+// =============================================================================
+// ALERTS
+// alertcondition() does nothing in a strategy. alert() is the script channel.
+// alert_message on the orders is the fill channel (see the annotation above).
+// =============================================================================
+
+if barstate.isconfirmed and longSignal
+    alert("TRSv550 long entry | score " + str.tostring(tradeSignal, "#.###"), alert.freq_once_per_bar_close)
+if barstate.isconfirmed and shortSignal
+    alert("TRSv550 short entry | score " + str.tostring(tradeSignal, "#.###"), alert.freq_once_per_bar_close)
+if barstate.isconfirmed and flipLong
+    alert("TRSv550 flip close long | score " + str.tostring(tradeSignal, "#.###"), alert.freq_once_per_bar_close)
+if barstate.isconfirmed and flipShort
+    alert("TRSv550 flip close short | score " + str.tostring(tradeSignal, "#.###"), alert.freq_once_per_bar_close)
+
+// Stop, target, and trail fills show up in closedtrades on the bar after the
+// fill while calc_on_order_fills is off. Flips already alerted above.
+// na == "flip" is false, so a closed trade with no comment still alerts.
+if barstate.isconfirmed and strategy.closedtrades > nz(strategy.closedtrades[1])
+    int exitIdx = strategy.closedtrades - 1
+    string exitCmt = strategy.closedtrades.exit_comment(exitIdx)
+    if not (exitCmt == "flip")
+        string exitLabel = (na(exitCmt) or exitCmt == "") ? "exit" : exitCmt
+        alert("TRSv550 exit | " + exitLabel + " @ " + str.tostring(strategy.closedtrades.exit_price(exitIdx), format.mintick), alert.freq_once_per_bar_close)
+
+// v550: once when the score enters the band around +/- strongBound.
+// Entry and flip bars already alert; this does not repeat on top of them.
+float boundDist = na(tradeSignal) ? na : math.min(math.abs(tradeSignal - strongBound), math.abs(tradeSignal + strongBound))
+bool inWarnBand = not na(boundDist) and boundDist <= warnBand
+bool scoreWarn = barstate.isconfirmed and inWarnBand and not inWarnBand[1] and not longSignal and not shortSignal and not flipLong and not flipShort
+if scoreWarn
+    alert("TRSv550 early warning | score " + str.tostring(tradeSignal, "#.###") + " within " + str.tostring(warnBand, "#.##") + " of +/-" + str.tostring(strongBound, "#.##"), alert.freq_once_per_bar_close)
+
+// Stop/target prices are na on the entry bar: position_avg_price updates after the fill.
+float proxDist = proxAtr * atrVal
+bool nearStop = not na(slPrice) and not na(proxDist) and math.abs(close - slPrice) <= proxDist
+bool nearTarget = not na(tpPrice) and not na(proxDist) and math.abs(close - tpPrice) <= proxDist
+if barstate.isconfirmed and nearStop and not nearStop[1]
+    alert("TRSv550 early warning | close within " + str.tostring(proxAtr, "#.#") + " ATR of stop", alert.freq_once_per_bar_close)
+if barstate.isconfirmed and nearTarget and not nearTarget[1]
+    alert("TRSv550 early warning | close within " + str.tostring(proxAtr, "#.#") + " ATR of target", alert.freq_once_per_bar_close)
