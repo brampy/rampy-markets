@@ -213,7 +213,10 @@ if barstate.islast
 // DASHBOARD
 // =============================================================================
 
-var table dash = table.new(position.top_right, 2, 4, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
+// middle_right: top_right sits under the chart legend when the pane is clicked,
+// and that corner is the ratings dashboard (score / Win% / Side). Tables have
+// no pixel offset, and empty spacer rows would still anchor in the same corner.
+var table dash = table.new(position.middle_right, 2, 4, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
 if showDash and barstate.islast
     string dirStr = slopeUp ? "UP" : slopeDn ? "DOWN" : "FLAT"
     string accStr = slopeAcc ? "accelerating" : "slowing"
