@@ -290,29 +290,41 @@ fill(avg, lp, color = color.new(#9F1239, 88), title = "SL Zone")
 fmtNum(float v) =>
     na(v) ? "n/a" : str.tostring(v, "#.##")
 
-var table dash = table.new(position.top_right, 2, 9, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
-if ShowDash and barstate.islast
+// Two em spaces. A top-right table grows left, so the panel sits about two
+// characters further left. TradingView trims ordinary spaces.
+// Recreated when the chart timeframe or the Indicator Timeframe changes.
+// A var table can survive that change and keep the dashboard from the version
+// first added to the chart (the older panel, without Win% / Side). Building a
+// new table in the same corner replaces it. 2 columns and 9 rows, including Ver.
+var string dashKey = na
+var table dash = na
+string nextDashKey = timeframe.period + " " + res
+if na(dash) or na(dashKey) or dashKey != nextDashKey
+    dashKey := nextDashKey
+    dash := table.new(position.top_right, 2, 9, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
+if ShowDash and barstate.islast and not na(dash)
+    string gap = "\u2003\u2003"
     scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < 0 ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
     table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 0, fmtNum(tradeSignal), text_color = scoreCol, text_size = size.normal)
+    table.cell(dash, 1, 0, fmtNum(tradeSignal) + gap, text_color = scoreCol, text_size = size.normal)
     table.cell(dash, 0, 1, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 1, fmtNum(ratingMA), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 1, 1, fmtNum(ratingMA) + gap, text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 2, "Osc", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 2, fmtNum(ratingOther), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 1, 2, fmtNum(ratingOther) + gap, text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 3, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, (strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT") + gap, text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 0, 4, "Exit", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 4, exitMode, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 1, 4, exitMode + gap, text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 5, "Thr", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 5, "+/-" + str.tostring(strongBound, "#.##"), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 1, 5, "+/-" + str.tostring(strongBound, "#.##") + gap, text_color = color.new(#F8FAFC, 0), text_size = size.small)
     // Display only. Live win rate and position side; no effect on orders.
     float winPct = strategy.closedtrades > 0 ? strategy.wintrades / strategy.closedtrades * 100 : na
     table.cell(dash, 0, 6, "Win%", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 6, na(winPct) ? "n/a" : str.tostring(winPct, "0.00") + "%", text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 1, 6, (na(winPct) ? "n/a" : str.tostring(winPct, "0.00") + "%") + gap, text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 7, "Side", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 7, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 7, (strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT") + gap, text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 0, 8, "Ver", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 8, "v550", text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 1, 8, "v550" + gap, text_color = color.new(#F8FAFC, 0), text_size = size.small)
 
 // =============================================================================
 // ALERTS
