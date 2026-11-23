@@ -1,16 +1,28 @@
 //@version=6
-// TRSv550 - merged strategy
-// Previous revision: TRSv549.pine (unchanged).
-// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
-// Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off
-// v550: arm stop/TP on the entry bar, freeze ATR at entry, confirmed HTF ratings,
-//       cooldown from the last exit as well as the last entry, trail/direction
-//       validation, entry/exit alerts.
-// Order-fill alerts use each order's alert_message. Create the alert on
-// "Order fills and alert() function calls" (or both channels separately).
-// process_orders_on_close and slippage are const in strategy() (CE10123; an input
-// cannot be passed). Defaults match TRSv549: market orders fill on the signal bar's
-// close, slippage is 0. Change either one in the strategy Properties tab.
+// TRSv550 - Technical Ratings strategy
+// Revised: 2026-11-23 16:19 MT
+// Source:  tradingview/source/TRSv550.pine
+// Previous revision: TRSv549.pine (left unchanged).
+//
+// Paste check: after Save, the dashboard's last row reads Ver / v550.
+// WARNING: use regular candles only. Heikin Ashi and other non-standard
+//          chart types make the Strategy Tester unrealistic.
+//
+// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack).
+// Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off.
+// v550:    arm stop/TP on the entry bar, freeze ATR at entry, confirmed HTF
+//          ratings, cooldown from the last exit as well as the last entry,
+//          trail/direction validation, entry/exit alerts.
+//
+// Defaults: 25% of equity, $10,000 capital, 0.05% commission.
+// Fill-on-close and slippage are const in strategy() (CE10123; an input
+// cannot be passed). Both match TRSv549: market orders fill on the signal
+// bar's close, slippage is 0. Change either one in the strategy Properties tab.
+//
+// Alerts: order-fill text is each order's alert_message. A separate alert fires
+// once when the score crosses below zero. That warning does not close a trade.
+// Create the alert on "Order fills and alert() function calls" (or both
+// channels separately).
 //@strategy_alert_message {{strategy.order.alert_message}}
 import TradingView/TechnicalRating/3 as rating
 
@@ -83,6 +95,8 @@ warnBand = input.float(0.10, "Score Warn Band", minval = 0.0, maxval = 1.0, step
      tooltip = "Alert once when the score enters this distance of +Strong Bound or -Strong Bound. Default 0.10. Skipped on a bar that already sends an entry or flip alert.")
 proxAtr = input.float(0.5, "Stop/Target Warn (xATR)", minval = 0.0, step = 0.1, group = GRP_ALRT,
      tooltip = "Alert once when close is within this many current ATRs of the frozen stop or target. Default 0.5. No alert while flat.")
+warnBelowZero = input.bool(true, "Warn When Score Turns Negative", group = GRP_ALRT,
+     tooltip = "Alert once when the score crosses below zero. Does not close or reverse the position. Turn off Close on Opposite Consensus if that warning should be the only response.")
 
 // v550: invalid direction or trail settings stop the script instead of trading a config that cannot do what it says.
 if Use_Only_Buy and Use_Only_Sell
@@ -263,7 +277,7 @@ fmtNum(float v) =>
 
 var table dash = table.new(position.top_right, 2, 9, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
 if ShowDash and barstate.islast
-    scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < -strongBound ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
+    scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < 0 ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
     table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 0, fmtNum(tradeSignal), text_color = scoreCol, text_size = size.normal)
     table.cell(dash, 0, 1, "MAs", text_color = color.new(#94A3B8, 0), text_size = size.small)
@@ -317,6 +331,12 @@ bool inWarnBand = not na(boundDist) and boundDist <= warnBand
 bool scoreWarn = barstate.isconfirmed and inWarnBand and not inWarnBand[1] and not longSignal and not shortSignal and not flipLong and not flipShort
 if scoreWarn
     alert("TRSv550 early warning | score " + str.tostring(tradeSignal, "#.###") + " within " + str.tostring(warnBand, "#.##") + " of +/-" + str.tostring(strongBound, "#.##"), alert.freq_once_per_bar_close)
+
+// Once, when the score crosses below zero. The position stays as it is.
+bool scoreTurnedNegative = warnBelowZero and barstate.isconfirmed and not na(tradeSignal) and tradeSignal < 0 and (na(tradeSignal[1]) or tradeSignal[1] >= 0)
+if scoreTurnedNegative
+    string posNote = strategy.position_size > 0 ? " | long still open" : strategy.position_size < 0 ? " | short still open" : " | flat"
+    alert("TRSv550 warning | score turned negative " + str.tostring(tradeSignal, "#.###") + posNote, alert.freq_once_per_bar_close)
 
 // Stop/target prices are na on the entry bar: position_avg_price updates after the fill.
 float proxDist = proxAtr * atrVal
