@@ -261,7 +261,7 @@ fill(avg, lp, color = color.new(#9F1239, 88), title = "SL Zone")
 fmtNum(float v) =>
     na(v) ? "n/a" : str.tostring(v, "#.##")
 
-var table dash = table.new(position.top_right, 2, 8, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
+var table dash = table.new(position.top_right, 2, 9, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
 if ShowDash and barstate.islast
     scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < -strongBound ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
     table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
@@ -282,6 +282,8 @@ if ShowDash and barstate.islast
     table.cell(dash, 1, 6, na(winPct) ? "n/a" : str.tostring(winPct, "0.00") + "%", text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 7, "Side", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 7, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", text_color = strategy.position_size > 0 ? color.new(#14B8A6, 0) : strategy.position_size < 0 ? color.new(#E11D48, 0) : color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 0, 8, "Ver", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 8, "v550", text_color = color.new(#F8FAFC, 0), text_size = size.small)
 
 // =============================================================================
 // ALERTS
