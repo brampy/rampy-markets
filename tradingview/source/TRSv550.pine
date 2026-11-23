@@ -4,33 +4,28 @@
 // Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
 // Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off
 // v550: arm stop/TP on the entry bar, freeze ATR at entry, confirmed HTF ratings,
-//       cooldown from the last exit as well as the last entry, slippage and
-//       fill-timing inputs, trail/direction validation, entry/exit alerts.
+//       cooldown from the last exit as well as the last entry, trail/direction
+//       validation, entry/exit alerts.
 // Order-fill alerts use each order's alert_message. Create the alert on
 // "Order fills and alert() function calls" (or both channels separately).
+// process_orders_on_close and slippage are const in strategy() (CE10123; an input
+// cannot be passed). Defaults match TRSv549: market orders fill on the signal bar's
+// close, slippage is 0. Change either one in the strategy Properties tab.
 //@strategy_alert_message {{strategy.order.alert_message}}
 import TradingView/TechnicalRating/3 as rating
-
-// Slippage and fill timing are strategy() arguments, so these inputs have to
-// be declared first. Defaults match TRSv549: fill at the signal bar's close, no slippage.
-GRP_EXEC = "Execution"
-fillOnClose = input.bool(true, "Fill Market Orders on Close", group = GRP_EXEC,
-     tooltip = "On (default) matches TRSv549: market orders fill at the signal bar's close. Off fills them at the next bar's open, which is closer to acting on a closed-bar alert at the next session.")
-slipTicks = input.int(0, "Slippage (ticks)", minval = 0, group = GRP_EXEC,
-     tooltip = "Ticks added against market and stop fills. Default 0 matches TRSv549. 2 is a modest live allowance. This sets the strategy slippage property.")
 
 strategy(
      title                   = "TRSv550 Technical Ratings (TV Library)",
      shorttitle              = "TRSv550",
      overlay                 = true,
      pyramiding              = 0,
-     process_orders_on_close = fillOnClose,
+     process_orders_on_close = true,
      calc_on_every_tick      = false,
      default_qty_type        = strategy.percent_of_equity,
      default_qty_value       = 25,
      commission_type         = strategy.commission.percent,
      commission_value        = 0.05,
-     slippage                = slipTicks,
+     slippage                = 0,
      initial_capital         = 10000,
      max_bars_back           = 500)
 
@@ -206,8 +201,8 @@ if shortSignal
     lastEntryBar := bar_index
 
 // v550: arm the exit on the signal bar, while position_size is still 0.
-// Gating on position_size waited until the next bar, and with fill-on-close
-// that stop was not active for the first bar of the trade.
+// Gating on position_size waited until the next bar. Orders fill on that bar's
+// close (strategy Properties), so the stop was not active for the first bar.
 bool ticksReady = not na(slTicks) and not na(tpTicks)
 bool armLong = useExits and ticksReady and (longSignal or strategy.position_size > 0)
 bool armShort = useExits and ticksReady and (shortSignal or strategy.position_size < 0)
