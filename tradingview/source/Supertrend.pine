@@ -1,6 +1,6 @@
 //@version=6
 // Supertrend — guarded ATR trailing band
-// Revised: 2026-11-23 23:54 MT
+// Revised: 2026-11-24 00:18 MT
 // Source:  tradingview/source/Supertrend.pine
 //
 // Chart: regular candles. Heikin Ashi and other non-standard types
@@ -41,8 +41,6 @@
 // Band   Active line on that same bar. The lower band while UP, the upper
 //        band while DOWN. n/a until ATR has warmed up.
 // ATR    Method and the current ATR value. Wilder or SMA. n/a during warmup.
-// Set    Factor and ATR length. Default 3 × 7.
-// Ver    Paste check. v1 means this file is the one saved on the chart.
 indicator(
      title      = "Supertrend",
      shorttitle = "Supertrend",
@@ -143,7 +141,7 @@ fill(pMid, pDn, title = "DownTrend Highlight", color = dnFill)
 fmtPrice(float v) =>
     na(v) ? "n/a" : str.tostring(v, format.mintick)
 
-var table dash = table.new(position.top_right, 2, 5, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
+var table dash = table.new(position.top_right, 2, 3, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
 if showDash and barstate.islast
     bool upNow = trend == 1
     color trendCol = upNow ? colUp : colDn
@@ -154,10 +152,6 @@ if showDash and barstate.islast
     table.cell(dash, 1, 1, fmtPrice(band), text_color = trendCol, text_size = size.small)
     table.cell(dash, 0, 2, "ATR", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 2, atrMethod + " " + fmtPrice(atrVal), text_color = color.new(#F8FAFC, 0), text_size = size.small)
-    table.cell(dash, 0, 3, "Set", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 3, str.tostring(factor, "#.#") + " × " + str.tostring(atrLen), text_color = color.new(#F8FAFC, 0), text_size = size.small)
-    table.cell(dash, 0, 4, "Ver", text_color = color.new(#94A3B8, 0), text_size = size.small)
-    table.cell(dash, 1, 4, "v1", text_color = color.new(#F8FAFC, 0), text_size = size.small)
 
 // =============================================================================
 // ALERTS
