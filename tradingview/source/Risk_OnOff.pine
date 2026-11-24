@@ -1,6 +1,24 @@
 //@version=6
-// Risk On/Off regime from TradingView TechnicalRating stack
-// Suggested use: SPY Weekly (blank TF = chart) as market risk regime
+// Risk On/Off - market regime from Technical Ratings
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Risk_OnOff.pine
+// Next revision: Risk_OnOffv2.pine. This file's calculations are unchanged.
+//
+// Chart: regular candles. Heikin Ashi changes the rating series.
+// Use:   SPY weekly, Rating Timeframe blank. This indicator does not
+//        place orders and does not feed TRSv550.
+// v2 adds confirmed-bar flips, a named regime alert, and previous-bar
+// higher-timeframe ratings. Use v2 on the chart.
+//
+// Dashboard tags. Top right of the pane. Same words as v2.
+// Regime  RISK ON when Score > +Thr. RISK OFF when Score < -Thr.
+//         Otherwise NEUTRAL.
+// Score   Selected rating, from -1 to +1.
+// MAs     Moving-average group rating, -1 to +1.
+// Osc     Oscillator group rating, -1 to +1.
+// Source  Which rating is on the score: MAs, Oscillators, or All.
+// Thr     Strong Bound for ON/OFF. Default +/-0.5. A weak-band value in
+//         parentheses is drawn on the pane only. It does not change ON/OFF.
 import TradingView/TechnicalRating/3 as rating
 
 indicator(

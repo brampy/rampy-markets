@@ -1,11 +1,28 @@
 //@version=6
-// Risk On/Off v2 regime from TradingView TechnicalRating stack
-// Previous revision: Risk_OnOff.pine (unchanged).
-// Suggested use: SPY Weekly (blank TF = chart) as market risk regime.
-// v2: confirmed-bar flips (no mid-bar arrows or alerts), directional flip alert
-//     including Neutral, previous-bar HTF ratings, score early warning.
-// "Any alert() function call" carries the score. The alertcondition() entries
-// are the Create Alert dropdown (ON / OFF / Neutral / score near bound).
+// Risk On/Off v2 - market regime from Technical Ratings
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Risk_OnOffv2.pine
+// Previous revision: Risk_OnOff.pine (orders of that file are unchanged;
+// its header notes were added separately).
+//
+// Chart: regular candles. Heikin Ashi changes the rating series.
+// Use:   SPY weekly, Rating Timeframe blank, so the score is this chart.
+//        A higher timeframe uses the previous confirmed bar.
+// This indicator does not place orders. It does not feed TRSv550.
+// v2:    flips and alerts wait for the confirmed bar. The alert names the
+//        new regime, including Neutral.
+//
+// Dashboard tags. Top right of the pane.
+// Regime  RISK ON when Score > +Thr. RISK OFF when Score < -Thr.
+//         Otherwise NEUTRAL. n/a during rating warmup.
+// Score   Selected rating, from -1 to +1. Same scale as TRSv550 Score
+//         when both use All.
+// MAs     Moving-average group rating, -1 to +1.
+// Osc     Oscillator group rating, -1 to +1.
+// Source  Which rating is on the score: MAs, Oscillators, or All.
+// Thr     Strong Bound for ON/OFF. Default +/-0.5. If the weak band is
+//         on, the cell also shows (w and that inner value). The weak
+//         band only colors the pane. It does not change ON/OFF.
 import TradingView/TechnicalRating/3 as rating
 
 indicator(

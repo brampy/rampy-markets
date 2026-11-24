@@ -3,6 +3,18 @@
 // @description
 // 
 //@version=4
+// Stop loss and take profit in dollars - adolgov example
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/SL_TP_Dollars_adolgov.pine
+// Mozilla Public License 2.0. © adolgov. Calculation unchanged.
+//
+// Reference for the Fixed $ exit in TRSv549 and TRSv550.
+// Dollar distance becomes ticks as:
+// money / pointvalue / abs(position size) / mintick.
+// No dashboard. The three plots are the take-profit price, the stop
+// price, and the average entry. Entries are a 14/28 SMA cross, only
+// so the exit math has a position to measure.
+// Chart: regular candles.
 strategy("Stop loss and Take Profit in $$ example", overlay=true)
 // random entry condition
 longCondition = crossover(sma(close, 14), sma(close, 28))

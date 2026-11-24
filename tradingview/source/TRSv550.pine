@@ -1,6 +1,6 @@
 //@version=6
 // TRSv550 - Technical Ratings strategy
-// Revised: 2026-11-23 16:19 MT
+// Revised: 2026-11-23 17:05 MT
 // Source:  tradingview/source/TRSv550.pine
 // Previous revision: TRSv549.pine (left unchanged).
 //
@@ -23,6 +23,21 @@
 // once when the score crosses below zero. That warning does not close a trade.
 // Create the alert on "Order fills and alert() function calls" (or both
 // channels separately).
+//
+// Dashboard tags, top to bottom:
+// Score  Combined rating, from -1 to +1. Teal above +Thr. Red below zero.
+//        The same number as the LinReg panel is not this score.
+// MAs    Moving-average group rating, -1 to +1.
+// Osc    Oscillator group rating, -1 to +1.
+// Pos    Open strategy position: LONG, SHORT, or FLAT.
+// Exit   Exit Mode input: ATR, Fixed $, or Off. Off leaves the trade open
+//        until Close on Opposite Consensus sells a long below -Thr.
+// Thr    Strong Bound. A new long needs the score above +Thr. The opposite
+//        close fires below -Thr. Default +/-0.5.
+// Win%   Share of closed trades that made money. n/a until one has closed.
+//        Display only. It does not change orders.
+// Side   Same reading as Pos: LONG, SHORT, or FLAT.
+// Ver    Paste check. v550 means this file is the one saved on the chart.
 //@strategy_alert_message {{strategy.order.alert_message}}
 import TradingView/TechnicalRating/3 as rating
 

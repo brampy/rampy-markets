@@ -1,4 +1,15 @@
 //@version=6
+// Technical Ratings Strategy - original TradingView sample
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Technicals_Strategy_original.pine
+// Unmodified stock sample. The hardened copy is Technicals_Strategy.pine.
+// TRSv549 and TRSv550 replaced this for live use.
+//
+// No dashboard. Strong bound is fixed at 0.5. WeakBound is declared and
+// never read. Entries are not limited to a flat position, so a strong
+// rating can re-enter while a trade is already open.
+// Long above +0.5. Short below -0.5. ATR stop 3×, trail 5×, offset 2×.
+// Chart: regular candles. Heikin Ashi makes the Strategy Tester unrealistic.
 strategy(title="Technical Ratings Strategy", shorttitle="Technicals Strategy", default_qty_type = strategy.percent_of_equity, default_qty_value = 5, overlay=true)
 res = input.timeframe("", title="Indicator Timeframe")
 ratingSignal = input.string(defval = "All", title = "Rating is based on", options = ["MAs", "Oscillators", "All"])

@@ -20,6 +20,16 @@
 //            ▒▒▒▒▒         ▒▒▒▒▒      ██║   ██║  ██║███████╗██║ ╚████║██████╔╝╚██████╔╝███████║╚██████╗╚██████╔╝██║     ███████╗
 //             ▒▒             ▒                        
 //@version=6
+// Auto Chart Patterns - Trendoscope companion
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Auto_Chart_Patterns_Trendoscope.pine
+// License: CC BY-NC-SA 4.0. © Trendoscope Pty Ltd. This file is not a
+// rewrite. Pattern logic is unchanged.
+//
+// No Rampy dashboard. It scans zigzags for channels, wedges, and
+// triangles and draws them on the chart. It does not feed TRSv550
+// or LinReg. Keep it as an overlay beside those two.
+// Chart: regular candles. Heikin Ashi changes the swings it measures.
 import Trendoscope/utils/6 as ut
 import Trendoscope/ohlc/3 as o
 import Trendoscope/LineWrapper/2 as wr

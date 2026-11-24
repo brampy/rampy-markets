@@ -1,6 +1,19 @@
 // This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
 // © LonesomeTheBlue
 //@version=4
+// Linear Regression Channel - LonesomeTheBlue original
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Linear_Regression_Channel_LonesomeTheBlue.pine
+// Mozilla Public License 2.0. © LonesomeTheBlue. Calculation unchanged.
+// The merged script is LinReg_Channel.pine. Use that on the chart.
+//
+// No dashboard. The channel is a regression line plus and minus the
+// residual standard deviation times Deviation (default length 100,
+// deviation 2). Extend Lines draws it past the last bar. Fibonacci
+// levels are off. Show Broken Channel freezes the lines when price
+// closes through a band against the slope. The arrow is slope direction:
+// steeper (⇑ ⇓) or flattening (⇗ ⇘).
+// Chart: regular candles. Heikin Ashi changes the series being fit.
 study("Linear Regression Channel", overlay = true, max_bars_back = 1000, max_lines_count = 300)
 src = input(defval = close, title = "Source")
 len = input(defval = 100, title = "Length", minval = 10)

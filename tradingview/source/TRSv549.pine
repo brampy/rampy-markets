@@ -1,7 +1,28 @@
 //@version=6
-// TRSv549 - merged strategy
-// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack)
-// Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off
+// TRSv549 - Technical Ratings strategy
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/TRSv549.pine
+// Next revision: TRSv550.pine. This file's orders are unchanged.
+//
+// Chart: regular candles. Heikin Ashi and other non-standard types make
+//        the Strategy Tester unrealistic.
+//
+// Ratings: TradingView/TechnicalRating/3 (official MA + oscillator stack).
+// Risk:    filters + exit mode ATR | Fixed $ (adolgov money→ticks) | Off.
+// Defaults: 25% of equity, $10,000 capital, 0.05% commission.
+// Orders fill on the signal bar's close. Slippage is the strategy default, 0.
+//
+// Dashboard tags, top to bottom. Same words as TRSv550 except there is no Ver row.
+// Score  Combined rating, from -1 to +1. Teal above +Thr. Red below -Thr.
+// MAs    Moving-average group rating, -1 to +1.
+// Osc    Oscillator group rating, -1 to +1.
+// Pos    Open strategy position: LONG, SHORT, or FLAT.
+// Exit   Exit Mode input: ATR, Fixed $, or Off.
+// Thr    Strong Bound. A new long needs the score above +Thr. Close on
+//        Opposite Consensus sells a long below -Thr. Default +/-0.5.
+// Win%   Share of closed trades that made money. n/a until one has closed.
+//        Display only. It does not change orders.
+// Side   Same reading as Pos: LONG, SHORT, or FLAT.
 import TradingView/TechnicalRating/3 as rating
 
 strategy(

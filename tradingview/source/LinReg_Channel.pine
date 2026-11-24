@@ -1,7 +1,42 @@
 //@version=6
-// LinReg Channel — merged from ChartPrime + LonesomeTheBlue
-// Core: residual-σ regression channel (Lonesome)
-// Extra: heatmap, projection, fibs, break freeze, pivot marks (ChartPrime ideas)
+// LinReg Channel — residual-σ regression channel
+// Revised: 2026-11-23 17:05 MT
+// Source:  tradingview/source/LinReg_Channel.pine
+// Built from LonesomeTheBlue (channel math) and ChartPrime (heatmap,
+// projection, fibs, break freeze, pivot marks). Those two files are
+// left unchanged.
+//
+// Chart: regular candles. Heikin Ashi and other non-standard types
+//        change the series this channel is fit to.
+//
+// Math:  slope from ta.linreg. Width is the residual standard deviation
+//        times Deviation (σ). Default length 100, deviation 2.
+//        Extend right, soft fill, bar heatmap, slope arrow, broken-channel
+//        freeze, and pivot marks are on. Fibonacci levels and the future
+//        projection stay off until turned on.
+//
+// Panel: middle of the right edge. Pine tables have no pixel offset, and
+//        a var table keeps the corner it was first created in, so the last
+//        bar calls table.set_position.
+//
+// Slope  UP, DOWN, or FLAT. Sign of the regression over Len bars.
+// Accel  accelerating = the slope got steeper in that same direction.
+//        slowing = it is flattening toward zero.
+// σ      Residual standard deviation, in price. How far closes typically
+//        sit from the regression line. Channel half-width is σ × Dev.
+// Pos    Where the close sits between the lower band (0%) and the upper
+//        band (100%). This is not the strategy position. TRSv550 Pos is
+//        LONG / SHORT / FLAT.
+// Len    Bars in the regression window. Default 100.
+// Dev    Channel half-width in residual standard deviations. Default 2.
+// Break  IN = price has not closed through a band against the slope.
+//        LOW = slope is up and the close is under the lower band.
+//        HIGH = slope is down and the close is over the upper band.
+// Side   Close versus the midline: ABOVE, BELOW, or ON. This is not the
+//        strategy side. TRSv550 Side repeats its Pos.
+//
+// Alerts: channel broken against the slope, slope flip up or down,
+//         pivot break below the lower band, pivot break above the upper.
 indicator(
      title           = "LinReg Channel",
      shorttitle      = "LinReg",
@@ -213,13 +248,15 @@ if barstate.islast
 // DASHBOARD
 // =============================================================================
 
-// middle_right: top_right sits under the chart legend when the pane is clicked,
-// and that corner is the ratings dashboard (score / Win% / Side). Tables have
-// no pixel offset, and empty spacer rows would still anchor in the same corner.
-var table dash = table.new(position.middle_right, 2, 4, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
+var table dash = table.new(position.middle_right, 2, 8, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
 if showDash and barstate.islast
+    table.set_position(dash, position.middle_right)
     string dirStr = slopeUp ? "UP" : slopeDn ? "DOWN" : "FLAT"
     string accStr = slopeAcc ? "accelerating" : "slowing"
+    string brkStr = outOfChannel == 0 ? "LOW" : outOfChannel == 2 ? "HIGH" : "IN"
+    string sideStr = close > midNow ? "ABOVE" : close < midNow ? "BELOW" : "ON"
+    color brkCol = outOfChannel == -1 ? color.new(#F8FAFC, 0) : colBrk
+    color sideCol = close > midNow ? colUp : close < midNow ? colDn : colMid
     table.cell(dash, 0, 0, "Slope", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 0, dirStr, text_color = trendCol, text_size = size.normal)
     table.cell(dash, 0, 1, "Accel", text_color = color.new(#94A3B8, 0), text_size = size.small)
@@ -228,6 +265,14 @@ if showDash and barstate.islast
     table.cell(dash, 1, 2, str.tostring(rms, format.mintick), text_color = color.new(#F8FAFC, 0), text_size = size.small)
     table.cell(dash, 0, 3, "Pos", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 3, str.tostring(heatPos * 100, "#.#") + "%", text_color = heatCol, text_size = size.small)
+    table.cell(dash, 0, 4, "Len", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, str.tostring(len), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 5, "Dev", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 5, str.tostring(devMult, "#.#") + "σ", text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 6, "Break", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 6, brkStr, text_color = brkCol, text_size = size.small)
+    table.cell(dash, 0, 7, "Side", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 7, sideStr, text_color = sideCol, text_size = size.small)
 
 // =============================================================================
 // ALERTS

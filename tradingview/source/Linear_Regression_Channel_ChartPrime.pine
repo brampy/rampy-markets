@@ -1,6 +1,18 @@
 // This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
 // © ChartPrime
 //@version=5
+// Linear Regression Channel - ChartPrime original
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Linear_Regression_Channel_ChartPrime.pine
+// Mozilla Public License 2.0. © ChartPrime. Calculation unchanged.
+// The merged script is LinReg_Channel.pine. Use that on the chart.
+//
+// No dashboard. Defaults draw the bands and the bar heatmap only.
+// Band width is a smoothed high-low range times the band deviation,
+// not the residual standard deviation LinReg uses, so the edges will
+// not match LinReg. The end-point channel and the future projection
+// stay off unless those inputs are turned on.
+// Chart: regular candles. Heikin Ashi changes the series being fit.
 indicator('Linear Regression Channel', overlay = true, max_lines_count = 3)
 // ---------------------------------------------------------------------------------------------------------------------}
 // 𝙐𝙎𝙀𝙍 𝙄𝙉𝙋𝙐𝙏𝙎

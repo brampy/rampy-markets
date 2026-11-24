@@ -1,5 +1,19 @@
 //@version=6
-// TradingView official TechnicalRating library strategy (stock TV sample, lightly hardened)
+// Technical Ratings Strategy - stock TradingView sample, lightly hardened
+// Revised: 2026-11-23 17:11 MT
+// Source:  tradingview/source/Technicals_Strategy.pine
+// Archive of the sample TRSv549/TRSv550 were built from. Logic here is unchanged.
+//
+// Chart: regular candles. Heikin Ashi makes the Strategy Tester unrealistic.
+// No dashboard. The plotted line is the selected rating, from -1 to +1.
+// Dotted lines are the strong bound (default +/-0.5).
+//
+// Long when flat and the rating is above the bound. Short when flat and
+// the rating is below -bound. If ATR exits are on: stop 3×ATR, trail
+// activates at 5×ATR, trail offset 2×ATR. An open trade closes when the
+// rating crosses the opposite bound.
+// Defaults: 5% of equity, $10,000, 0.05% commission, fill on close.
+// This script does not share state with TRSv550.
 strategy(
      title            = "Technical Ratings Strategy",
      shorttitle       = "Technicals Strategy",
