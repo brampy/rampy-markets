@@ -1,6 +1,6 @@
 //@version=6
 // Supertrend — guarded ATR trailing band
-// Revised: 2026-11-24 00:18 MT
+// Revised: 2026-11-24 13:16 MT
 // Source:  tradingview/source/Supertrend.pine
 //
 // Chart: regular candles. Heikin Ashi and other non-standard types
@@ -71,6 +71,10 @@ showSignals = input.bool(true, "Show Buy/Sell Signals", group = GRP_VIS,
 highlightOn = input.bool(true, "Highlighter", group = GRP_VIS,
      tooltip = "Off draws no cloud. On fills at 85% transparency so the candles stay readable.")
 showDash = input.bool(true, "Show Dashboard Table", group = GRP_VIS)
+tablePos = input.string("Top Right", "Table Position",
+     options = ["Top Right", "Top Center", "Top Left", "Middle Right", "Middle Left", "Bottom Right", "Bottom Center", "Bottom Left"],
+     group = GRP_VIS,
+     tooltip = "Moves the dashboard so it does not cover another indicator's table, such as TRSv550.")
 
 // =============================================================================
 // BANDS
@@ -141,7 +145,17 @@ fill(pMid, pDn, title = "DownTrend Highlight", color = dnFill)
 fmtPrice(float v) =>
     na(v) ? "n/a" : str.tostring(v, format.mintick)
 
-var table dash = table.new(position.top_right, 2, 3, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
+dashPos = switch tablePos
+    "Top Right" => position.top_right
+    "Top Center" => position.top_center
+    "Top Left" => position.top_left
+    "Middle Right" => position.middle_right
+    "Middle Left" => position.middle_left
+    "Bottom Right" => position.bottom_right
+    "Bottom Center" => position.bottom_center
+    "Bottom Left" => position.bottom_left
+    => position.top_right
+var table dash = table.new(dashPos, 2, 3, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
 if showDash and barstate.islast
     bool upNow = trend == 1
     color trendCol = upNow ? colUp : colDn
