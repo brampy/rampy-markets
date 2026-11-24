@@ -1,0 +1,179 @@
+//@version=6
+// Supertrend — guarded ATR trailing band
+// Revised: 2026-11-23 23:54 MT
+// Source:  tradingview/source/Supertrend.pine
+//
+// Chart: regular candles. Heikin Ashi and other non-standard types
+//        change the band and the flips.
+//
+// Base:  the later Supertrend, the one that flips only out of the
+//        opposite state. Defaults are the 3 × 7 line you have been
+//        running (hl2, factor 3, ATR length 7; Rajandran R,
+//        marketcalls.in). The V1.0 triangles are left out. Those used
+//        a cross of the switching line and printed on bars the trend
+//        did not change.
+//
+// Math:  basic bands are source ± factor × ATR. Wilder (RMA) is the
+//        default. SMA is a simple average of true range.
+//        The lower band ratchets up only while the prior close is above it.
+//        The upper band ratchets down only while the prior close is below it.
+//        From a downtrend, a close through the prior upper band flips up.
+//        From an uptrend, a close through the prior lower band flips down.
+//        A bar that is through both prior bands follows the state it is
+//        leaving. The line breaks on a flip so the old band does not
+//        connect to the new one. Until the first break, the trend starts up.
+//
+// Signals: Buy and Sell share one switch. The circle and the label
+//          draw together, or not at all. Marks wait for the confirmed bar.
+//          The line and the table follow the live bar, so they can still
+//          move until that bar closes.
+//
+// Fill: off draws nothing. On is 85% transparent so the candles stay visible.
+//
+// Alerts: Buy, Sell, and Direction Change. Each condition is false until
+//         the bar is confirmed. Direction Change is the same bar as Buy
+//         or Sell. Create the named condition on Once Per Bar Close, or
+//         one alert on "Any alert() function call". Arming both sends two.
+//
+// Dashboard tags, top right of the chart.
+// Trend  UP or DOWN. The guarded state. Starts UP until the first break.
+//        This is the live bar, including the bar that has not closed.
+// Band   Active line on that same bar. The lower band while UP, the upper
+//        band while DOWN. n/a until ATR has warmed up.
+// ATR    Method and the current ATR value. Wilder or SMA. n/a during warmup.
+// Set    Factor and ATR length. Default 3 × 7.
+// Ver    Paste check. v1 means this file is the one saved on the chart.
+indicator(
+     title      = "Supertrend",
+     shorttitle = "Supertrend",
+     overlay    = true,
+     format     = format.inherit,
+     precision  = 2,
+     max_bars_back = 500)
+
+// =============================================================================
+// INPUTS
+// =============================================================================
+
+GRP_BAND = "Band"
+GRP_VIS  = "Visuals"
+GRP_ALRT = "Alerts"
+
+atrLen = input.int(7, "ATR Period", minval = 1, maxval = 100, group = GRP_BAND,
+     tooltip = "Wilder or SMA length. Default 7, the period on the Marketcalls line.")
+src = input.source(hl2, "Source", group = GRP_BAND,
+     tooltip = "Band center. Default is the average of high and low.")
+factor = input.float(3.0, "ATR Multiplier", minval = 0.1, maxval = 100, step = 0.1, group = GRP_BAND,
+     tooltip = "Distance from the source in ATRs. Default 3.")
+atrMethod = input.string("Wilder", "ATR Method", options = ["Wilder", "SMA"], group = GRP_BAND,
+     tooltip = "Wilder is the original Supertrend smoothing (RMA). SMA is a simple average of true range.")
+
+showSignals = input.bool(true, "Show Buy/Sell Signals", group = GRP_VIS,
+     tooltip = "One switch for the circle and the Buy/Sell label. Both wait for the confirmed bar.")
+highlightOn = input.bool(true, "Highlighter", group = GRP_VIS,
+     tooltip = "Off draws no cloud. On fills at 85% transparency so the candles stay readable.")
+showDash = input.bool(true, "Show Dashboard Table", group = GRP_VIS)
+
+// =============================================================================
+// BANDS
+// The flip reads the prior bar's finished bands (upRef / dnRef). The plot
+// reads this bar's ratcheted bands. Mixing those two is what made the
+// V1.0 triangles disagree with the arrows.
+// =============================================================================
+
+float atrWilder = ta.atr(atrLen)
+float atrSma    = ta.sma(ta.tr, atrLen)
+float atrVal    = atrMethod == "Wilder" ? atrWilder : atrSma
+
+float basicUp = src - factor * atrVal
+float basicDn = src + factor * atrVal
+
+float trailUp = na
+float trailDn = na
+float upRef = nz(trailUp[1], basicUp)
+float dnRef = nz(trailDn[1], basicDn)
+trailUp := not na(close[1]) and close[1] > upRef ? math.max(basicUp, upRef) : basicUp
+trailDn := not na(close[1]) and close[1] < dnRef ? math.min(basicDn, dnRef) : basicDn
+
+// Guarded flip. Starts up (nz of the missing prior bar) until price closes
+// through the lower band. Only an uptrend can flip down, and only a
+// downtrend can flip up. The two tests cannot both be true.
+int trend = 1
+int prevTrend = nz(trend[1], 1)
+bool toUp = prevTrend == -1 and not na(dnRef) and close > dnRef
+bool toDn = prevTrend == 1 and not na(upRef) and close < upRef
+trend := toUp ? 1 : toDn ? -1 : prevTrend
+
+bool buySignal  = toUp
+bool sellSignal = toDn
+bool confirmed  = barstate.isconfirmed
+bool buyMark    = showSignals and buySignal and confirmed
+bool sellMark   = showSignals and sellSignal and confirmed
+
+color colUp = color.new(#089981, 0)
+color colDn = color.new(#F23645, 0)
+
+// =============================================================================
+// PLOTS
+// Separate series with linebr so a flip leaves a gap instead of a jump
+// from the old band to the new one.
+// =============================================================================
+
+plot(trend == 1 ? trailUp : na, "Up Trend", color = colUp, style = plot.style_linebr, linewidth = 2)
+plot(trend == -1 ? trailDn : na, "Down Trend", color = colDn, style = plot.style_linebr, linewidth = 2)
+
+plotshape(buyMark ? trailUp : na, title = "UpTrend Begins", location = location.absolute, style = shape.circle, size = size.tiny, color = colUp)
+plotshape(buyMark ? trailUp : na, title = "Buy", text = "Buy", location = location.absolute, style = shape.labelup, size = size.tiny, color = colUp, textcolor = color.white)
+plotshape(sellMark ? trailDn : na, title = "DownTrend Begins", location = location.absolute, style = shape.circle, size = size.tiny, color = colDn)
+plotshape(sellMark ? trailDn : na, title = "Sell", text = "Sell", location = location.absolute, style = shape.labeldown, size = size.tiny, color = colDn, textcolor = color.white)
+
+// Hidden anchor so the cloud can fill between the price and the active band.
+pMid = plot(ohlc4, "Fill Anchor", display = display.none)
+pUp  = plot(trend == 1 ? trailUp : na, "Up Fill", display = display.none)
+pDn  = plot(trend == -1 ? trailDn : na, "Down Fill", display = display.none)
+color upFill = highlightOn and trend == 1 ? color.new(#089981, 85) : na
+color dnFill = highlightOn and trend == -1 ? color.new(#F23645, 85) : na
+fill(pMid, pUp, title = "UpTrend Highlight", color = upFill)
+fill(pMid, pDn, title = "DownTrend Highlight", color = dnFill)
+
+// =============================================================================
+// DASHBOARD
+// =============================================================================
+
+fmtPrice(float v) =>
+    na(v) ? "n/a" : str.tostring(v, format.mintick)
+
+var table dash = table.new(position.top_right, 2, 5, bgcolor = color.new(#0F172A, 10), border_width = 1, border_color = color.new(#334155, 0))
+if showDash and barstate.islast
+    bool upNow = trend == 1
+    color trendCol = upNow ? colUp : colDn
+    float band = upNow ? trailUp : trailDn
+    table.cell(dash, 0, 0, "Trend", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 0, upNow ? "UP" : "DOWN", text_color = trendCol, text_size = size.normal)
+    table.cell(dash, 0, 1, "Band", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 1, fmtPrice(band), text_color = trendCol, text_size = size.small)
+    table.cell(dash, 0, 2, "ATR", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 2, atrMethod + " " + fmtPrice(atrVal), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 3, "Set", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(factor, "#.#") + " × " + str.tostring(atrLen), text_color = color.new(#F8FAFC, 0), text_size = size.small)
+    table.cell(dash, 0, 4, "Ver", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 4, "v1", text_color = color.new(#F8FAFC, 0), text_size = size.small)
+
+// =============================================================================
+// ALERTS
+// alertcondition for the create-alert list. alert() for one named call.
+// Both are already limited to the confirmed bar.
+// =============================================================================
+
+bool buyAlert  = buySignal and confirmed
+bool sellAlert = sellSignal and confirmed
+bool flipAlert = (buySignal or sellSignal) and confirmed
+
+if buyAlert
+    alert("Supertrend Buy | close " + str.tostring(close, format.mintick) + " band " + str.tostring(trailUp, format.mintick), alert.freq_once_per_bar_close)
+if sellAlert
+    alert("Supertrend Sell | close " + str.tostring(close, format.mintick) + " band " + str.tostring(trailDn, format.mintick), alert.freq_once_per_bar_close)
+
+alertcondition(buyAlert,  "Supertrend Buy", "Supertrend Buy")
+alertcondition(sellAlert, "Supertrend Sell", "Supertrend Sell")
+alertcondition(flipAlert, "Supertrend Direction Change", "Supertrend direction changed")
