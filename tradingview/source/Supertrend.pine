@@ -1,6 +1,6 @@
 //@version=6
 // Supertrend — guarded ATR trailing band
-// Revised: 2026-11-24 13:16 MT
+// Revised: 2026-11-24 17:02 MT
 // Source:  tradingview/source/Supertrend.pine
 //
 // Chart: regular candles. Heikin Ashi and other non-standard types
@@ -35,7 +35,7 @@
 //         or Sell. Create the named condition on Once Per Bar Close, or
 //         one alert on "Any alert() function call". Arming both sends two.
 //
-// Dashboard tags, top right of the chart.
+// Dashboard tags. Table Position sets the corner. Default is top right.
 // Trend  UP or DOWN. The guarded state. Starts UP until the first break.
 //        This is the live bar, including the bar that has not closed.
 // Band   Active line on that same bar. The lower band while UP, the upper
