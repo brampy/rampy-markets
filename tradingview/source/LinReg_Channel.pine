@@ -1,6 +1,6 @@
 //@version=6
 // LinReg Channel — residual-σ regression channel
-// Revised: 2026-11-23 17:05 MT
+// Revised: 2026-12-15 16:47 MT — σ on the drawn line; alerts on bar close
 // Source:  tradingview/source/LinReg_Channel.pine
 // Built from LonesomeTheBlue (channel math) and ChartPrime (heatmap,
 // projection, fibs, break freeze, pivot marks). Those two files are
@@ -11,6 +11,10 @@
 //
 // Math:  slope from ta.linreg. Width is the residual standard deviation
 //        times Deviation (σ). Default length 100, deviation 2.
+//        σ is taken around the line that is drawn. On the current bar
+//        that value is endy; each older bar is one slope step back.
+//        LonesomeTheBlue builds the same line, but its residual loop
+//        is one slope step off it, so the original bands run wide.
 //        Extend right, soft fill, bar heatmap, slope arrow, broken-channel
 //        freeze, and pivot marks are on. Fibonacci levels and the future
 //        projection stay off until turned on.
@@ -37,6 +41,7 @@
 //
 // Alerts: channel broken against the slope, slope flip up or down,
 //         pivot break below the lower band, pivot break above the upper.
+//         Each waits for a confirmed bar, same as TRSv550.
 indicator(
      title           = "LinReg Channel",
      shorttitle      = "LinReg",
@@ -91,8 +96,9 @@ getChannel(series float source, int window) =>
     float intercept = mid - slope * math.floor(window / 2) + ((1 - (window % 2)) / 2.0) * slope
     float endy = intercept + slope * (window - 1)
     float ss = 0.0
+    // x is bars ago. The drawn line is endy here, then one slope step back.
     for x = 0 to window - 1
-        float fitted = slope * (window - x) + intercept
+        float fitted = endy - slope * x
         ss += math.pow(source[x] - fitted, 2)
     float rms = math.sqrt(ss / window)
     [intercept, endy, rms, slope]
@@ -281,8 +287,16 @@ if showDash and barstate.islast
 bool trendFlipUp = math.sign(slope) != math.sign(slope[1]) and slopeUp
 bool trendFlipDn = math.sign(slope) != math.sign(slope[1]) and slopeDn
 
-alertcondition(justBroke, title = "Channel Broken", message = "LinReg channel broken against trend")
-alertcondition(trendFlipUp, title = "Up Trend", message = "LinReg slope flipped UP")
-alertcondition(trendFlipDn, title = "Down Trend", message = "LinReg slope flipped DOWN")
-alertcondition(markLo, title = "Pivot Break Low", message = "Pivot low break below LinReg channel")
-alertcondition(markHi, title = "Pivot Break High", message = "Pivot high break above LinReg channel")
+// Confirmed bar only. Historical bars are already confirmed.
+bool barClosed = barstate.isconfirmed
+bool brokeAlert = justBroke and barClosed
+bool upAlert = trendFlipUp and barClosed
+bool dnAlert = trendFlipDn and barClosed
+bool loAlert = markLo and barClosed
+bool hiAlert = markHi and barClosed
+
+alertcondition(brokeAlert, title = "Channel Broken", message = "LinReg channel broken against trend")
+alertcondition(upAlert, title = "Up Trend", message = "LinReg slope flipped UP")
+alertcondition(dnAlert, title = "Down Trend", message = "LinReg slope flipped DOWN")
+alertcondition(loAlert, title = "Pivot Break Low", message = "Pivot low break below LinReg channel")
+alertcondition(hiAlert, title = "Pivot Break High", message = "Pivot high break above LinReg channel")
