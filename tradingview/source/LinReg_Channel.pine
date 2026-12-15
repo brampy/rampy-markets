@@ -1,18 +1,22 @@
 //@version=6
-// LinReg Channel — residual-σ regression channel
-// Revised: 2026-12-15 16:47 MT — σ on the drawn line; alerts on bar close
+// LinReg Channel - residual sigma regression channel
+// Rev:     1.1
 // Source:  tradingview/source/LinReg_Channel.pine
 // Built from LonesomeTheBlue (channel math) and ChartPrime (heatmap,
 // projection, fibs, break freeze, pivot marks). Those two files are
 // left unchanged.
 //
+// History (America/Phoenix):
+// Rev 1.1  2026-12-15 16:51 MT  Sigma on the drawn line; alerts on bar close.
+// Rev 1.0  2026-11-23 17:05 MT  Merged channel. First tracked revision.
+//
 // Chart: regular candles. Heikin Ashi and other non-standard types
 //        change the series this channel is fit to.
 //
 // Math:  slope from ta.linreg. Width is the residual standard deviation
-//        times Deviation (σ). Default length 100, deviation 2.
-//        σ is taken around the line that is drawn. On the current bar
-//        that value is endy; each older bar is one slope step back.
+//        times Deviation. Default length 100, deviation 2.
+//        Sigma is taken around the line that is drawn. On the current
+//        bar that value is endy; each older bar is one slope step back.
 //        LonesomeTheBlue builds the same line, but its residual loop
 //        is one slope step off it, so the original bands run wide.
 //        Extend right, soft fill, bar heatmap, slope arrow, broken-channel
@@ -21,13 +25,14 @@
 //
 // Panel: middle of the right edge. Pine tables have no pixel offset, and
 //        a var table keeps the corner it was first created in, so the last
-//        bar calls table.set_position.
+//        bar calls table.set_position. The last row is this revision.
 //
 // Slope  UP, DOWN, or FLAT. Sign of the regression over Len bars.
 // Accel  accelerating = the slope got steeper in that same direction.
 //        slowing = it is flattening toward zero.
-// σ      Residual standard deviation, in price. How far closes typically
-//        sit from the regression line. Channel half-width is σ × Dev.
+// sigma  Residual standard deviation, in price. How far closes typically
+//        sit from the regression line. Channel half-width is sigma x Dev.
+//        The panel prints this row with the Greek sigma character.
 // Pos    Where the close sits between the lower band (0%) and the upper
 //        band (100%). This is not the strategy position. TRSv550 Pos is
 //        LONG / SHORT / FLAT.
@@ -38,6 +43,7 @@
 //        HIGH = slope is down and the close is over the upper band.
 // Side   Close versus the midline: ABOVE, BELOW, or ON. This is not the
 //        strategy side. TRSv550 Side repeats its Pos.
+// Rev    This copy of the script. 1.0 is the 2026-11-23 merge.
 //
 // Alerts: channel broken against the slope, slope flip up or down,
 //         pivot break below the lower band, pivot break above the upper.
@@ -50,8 +56,13 @@ indicator(
      max_lines_count = 50,
      max_labels_count = 10)
 
+// Keep this string in step with the Rev 1.1 line in the header.
+string scriptRev = "1.1"
+
 // =============================================================================
 // INPUTS
+// Length and width, then colors, then extras. Fibonacci levels and the
+// future projection stay off unless those inputs are turned on.
 // =============================================================================
 
 GRP_CORE  = "Core"
@@ -81,31 +92,54 @@ showFib    = input.bool(false, "Fibonacci Levels", group = GRP_EXTRA)
 showMarks  = input.bool(true, "Pivot Break Markers", group = GRP_EXTRA)
 showDash   = input.bool(true, "Dashboard", group = GRP_EXTRA)
 
-showProj = input.bool(false, "Future Projection", group = GRP_PROJ,
+showProj   = input.bool(false, "Future Projection", group = GRP_PROJ,
      tooltip = "Shorter-window regression extended to the right.")
-projLen  = input.int(50, "Projection Length", minval = 10, group = GRP_PROJ)
-projDev  = input.float(1.0, "Projection Deviation (σ)", minval = 0.1, step = 0.1, group = GRP_PROJ)
+projLen    = input.int(50, "Projection Length", minval = 10, group = GRP_PROJ)
+projDev    = input.float(1.0, "Projection Deviation (σ)", minval = 0.1, step = 0.1, group = GRP_PROJ)
 
 // =============================================================================
-// REGRESSION ENGINE (residual σ)
+// REGRESSION
+// Least-squares line over the window, plus the residual standard
+// deviation of the source around the line that is actually drawn.
 // =============================================================================
+
+// Break codes match the old line index: 0 is the lower band, 2 is the
+// upper band, -1 means the close has not broken against the slope.
+int BRK_LOW  = 0
+int BRK_HIGH = 2
+int BRK_IN   = -1
 
 getChannel(series float source, int window) =>
     float mid = math.sum(source, window) / window
+    // Per-bar slope. ta.linreg at offset 0 is the line on this bar, and
+    // offset 1 is that same line one bar back, so the difference is the
+    // rise per bar. Positive means the line rises toward the current bar.
     float slope = ta.linreg(source, window, 0) - ta.linreg(source, window, 1)
+    // Value of the line on the oldest bar. The fit passes through the
+    // window average at the middle of the window. Counting the oldest
+    // bar as 0, that middle is (window - 1) / 2. floor(window / 2) is
+    // that spot when the length is odd. When the length is even the
+    // middle sits halfway between two bars, and the extra half slope
+    // recenters the line on the average.
     float intercept = mid - slope * math.floor(window / 2) + ((1 - (window % 2)) / 2.0) * slope
+    // Value of the line on the current bar. This is the end that is drawn.
     float endy = intercept + slope * (window - 1)
     float ss = 0.0
-    // x is bars ago. The drawn line is endy here, then one slope step back.
+    // x is bars ago. The drawn line is endy on this bar, then one slope
+    // step back per bar. LonesomeTheBlue uses slope * (window - x) plus
+    // the intercept, which sits one slope step off this line.
     for x = 0 to window - 1
         float fitted = endy - slope * x
         ss += math.pow(source[x] - fitted, 2)
+    // Population standard deviation (divide by the window, not window - 1).
     float rms = math.sqrt(ss / window)
     [intercept, endy, rms, slope]
 
 [yStart, yEnd, rms, slope] = getChannel(src, len)
 [pStart, pEnd, pRms, pSlope] = getChannel(src, projLen)
 
+// Half-width is sigma times Deviation. The three "now" prices are the
+// line values on the current bar; the start prices are the oldest bar.
 float half    = rms * devMult
 float upStart = yStart + half
 float upEnd   = yEnd + half
@@ -117,25 +151,35 @@ float dnNow   = dnEnd
 
 bool slopeUp  = slope > 0
 bool slopeDn  = slope < 0
+// Accelerating: an up slope got more positive, or a down slope got more
+// negative, versus the previous bar. A flat slope is not accelerating.
+// The panel prints "slowing" whenever this is false.
 bool slopeAcc = slopeUp ? slope > slope[1] : slopeDn ? slope < slope[1] : false
 color trendCol = slopeUp ? colUp : slopeDn ? colDn : colMid
 
+// A break counts only against the slope. Rising channel: close under
+// the lower band. Falling channel: close over the upper band.
+// justBroke is that event's first bar. The bar before was still inside.
 int outOfChannel =
-     slopeUp and close < dnNow ? 0 :
-     slopeDn and close > upNow ? 2 : -1
-bool justBroke = outOfChannel != -1 and nz(outOfChannel[1], -1) == -1
+     slopeUp and close < dnNow ? BRK_LOW :
+     slopeDn and close > upNow ? BRK_HIGH : BRK_IN
+bool justBroke = outOfChannel != BRK_IN and nz(outOfChannel[1], BRK_IN) == BRK_IN
 
 // =============================================================================
-// CONTINUOUS BANDS + FILL + HEAT
+// BANDS, HEAT, PIVOT MARKS
+// Invisible plots carry the soft fill so it updates every bar. The
+// crisp channel is the set of lines drawn on the last bar, below.
 // =============================================================================
 
-// Soft fill from invisible plots; crisp structure from extended lines below
 pUp  = plot(upNow,  "Upper", color = na, editable = false)
 pMid = plot(midNow, "Mid",   color = na, editable = false)
 pDn  = plot(dnNow,  "Lower", color = na, editable = false)
 fill(pUp, pMid, color = showFill ? color.new(colUp, fillTransp) : na, title = "Upper Fill")
 fill(pMid, pDn, color = showFill ? color.new(colDn, fillTransp) : na, title = "Lower Fill")
 
+// 0 is the lower band, 1 is the upper band, 0.5 is the midline.
+// mintick avoids dividing by zero if the two bands collapse.
+// Clamped so a close outside the channel still maps to an end color.
 float heatPos = (close - dnNow) / math.max(upNow - dnNow, syminfo.mintick)
 heatPos := math.min(math.max(heatPos, 0.0), 1.0)
 color heatCol =
@@ -144,16 +188,22 @@ color heatCol =
           color.from_gradient(heatPos, 0.0, 0.5, colDn, colMid)
 barcolor(showHeat ? heatCol : na)
 
+// Pivot marks use a 3-bar pivot that has already confirmed, and only
+// when that bar's close is outside the channel. The alert for these
+// waits for this bar to close; the marker itself is unchanged.
 bool markLo = showMarks and not na(ta.pivotlow(3, 3)) and close < dnNow
 bool markHi = showMarks and not na(ta.pivothigh(3, 3)) and close > upNow
 plotshape(markLo, title = "Break Low",  style = shape.diamond, location = location.belowbar, color = colUp, size = size.tiny)
 plotshape(markHi, title = "Break High", style = shape.diamond, location = location.abovebar, color = colDn, size = size.tiny)
 
 // =============================================================================
-// LINE HELPERS
+// LINES
+// One line per role. Each last bar deletes the previous copy and draws
+// the current fit, so the chart does not keep a stack of old channels.
 // =============================================================================
 
-f_replace(line oldLn, int x1, float y1, int x2, float y2, color col, string sty, int w, bool extRight) =>
+// Delete the old line, if it exists, and return the new one.
+replaceLine(line oldLn, int x1, float y1, int x2, float y2, color col, string sty, int w, bool extRight) =>
     if not na(oldLn)
         line.delete(oldLn)
     line.new(
@@ -178,31 +228,34 @@ var line lnPMid = na
 var line lnPDn = na
 var label dirLab = na
 
-// Freeze broken channel on the break bar (keeps last structural failure)
+// On the first bar of a break, freeze the band that failed and the
+// midline. Dotted, not extended. A later break replaces that snapshot.
 if showBroken and justBroke
     int bx1 = bar_index - (len - 1)
     int bx2 = bar_index
-    if outOfChannel == 0
-        lnBrkDn := f_replace(lnBrkDn, bx1, dnStart, bx2, dnEnd, colBrk, "dotted", lineW, false)
-    if outOfChannel == 2
-        lnBrkUp := f_replace(lnBrkUp, bx1, upStart, bx2, upEnd, colBrk, "dotted", lineW, false)
-    lnBrkMid := f_replace(lnBrkMid, bx1, yStart, bx2, yEnd, colBrk, "dotted", 1, false)
+    if outOfChannel == BRK_LOW
+        lnBrkDn := replaceLine(lnBrkDn, bx1, dnStart, bx2, dnEnd, colBrk, "dotted", lineW, false)
+    if outOfChannel == BRK_HIGH
+        lnBrkUp := replaceLine(lnBrkUp, bx1, upStart, bx2, upEnd, colBrk, "dotted", lineW, false)
+    lnBrkMid := replaceLine(lnBrkMid, bx1, yStart, bx2, yEnd, colBrk, "dotted", 1, false)
 
 if barstate.islast
     int x1 = bar_index - (len - 1)
     int x2 = bar_index
 
-    lnUp  := f_replace(lnUp,  x1, upStart, x2, upEnd, color.new(trendCol, 25), "dashed", lineW, extendIt)
-    lnMid := f_replace(lnMid, x1, yStart,  x2, yEnd,  trendCol, "solid", lineW, extendIt)
-    lnDn  := f_replace(lnDn,  x1, dnStart, x2, dnEnd, color.new(trendCol, 25), "dashed", lineW, extendIt)
+    lnUp  := replaceLine(lnUp,  x1, upStart, x2, upEnd, color.new(trendCol, 25), "dashed", lineW, extendIt)
+    lnMid := replaceLine(lnMid, x1, yStart,  x2, yEnd,  trendCol, "solid", lineW, extendIt)
+    lnDn  := replaceLine(lnDn,  x1, dnStart, x2, dnEnd, color.new(trendCol, 25), "dashed", lineW, extendIt)
 
+    // Retracements between the lower band and the upper band.
+    // Removed when the input is off, so a toggle does not leave ghosts.
     if showFib
         float spanS = upStart - dnStart
         float spanE = upEnd - dnEnd
-        lnFib0 := f_replace(lnFib0, x1, dnStart + spanS * 0.236, x2, dnEnd + spanE * 0.236, color.new(trendCol, 55), "dotted", 1, extendIt)
-        lnFib1 := f_replace(lnFib1, x1, dnStart + spanS * 0.382, x2, dnEnd + spanE * 0.382, color.new(trendCol, 55), "dotted", 1, extendIt)
-        lnFib2 := f_replace(lnFib2, x1, dnStart + spanS * 0.618, x2, dnEnd + spanE * 0.618, color.new(trendCol, 55), "dotted", 1, extendIt)
-        lnFib3 := f_replace(lnFib3, x1, dnStart + spanS * 0.786, x2, dnEnd + spanE * 0.786, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib0 := replaceLine(lnFib0, x1, dnStart + spanS * 0.236, x2, dnEnd + spanE * 0.236, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib1 := replaceLine(lnFib1, x1, dnStart + spanS * 0.382, x2, dnEnd + spanE * 0.382, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib2 := replaceLine(lnFib2, x1, dnStart + spanS * 0.618, x2, dnEnd + spanE * 0.618, color.new(trendCol, 55), "dotted", 1, extendIt)
+        lnFib3 := replaceLine(lnFib3, x1, dnStart + spanS * 0.786, x2, dnEnd + spanE * 0.786, color.new(trendCol, 55), "dotted", 1, extendIt)
     else
         if not na(lnFib0)
             line.delete(lnFib0)
@@ -217,13 +270,14 @@ if barstate.islast
             line.delete(lnFib3)
             lnFib3 := na
 
+    // Same fit as the main channel, on the shorter window, extended right.
     if showProj
         float pHalf = pRms * projDev
         int px1 = bar_index - (projLen - 1)
         color pCol = pSlope > 0 ? colUp : pSlope < 0 ? colDn : colMid
-        lnPUp  := f_replace(lnPUp,  px1, pStart + pHalf, x2, pEnd + pHalf, color.new(pCol, 45), "dotted", 1, true)
-        lnPMid := f_replace(lnPMid, px1, pStart,          x2, pEnd,          color.new(pCol, 30), "dashed", 1, true)
-        lnPDn  := f_replace(lnPDn,  px1, pStart - pHalf, x2, pEnd - pHalf, color.new(pCol, 45), "dotted", 1, true)
+        lnPUp  := replaceLine(lnPUp,  px1, pStart + pHalf, x2, pEnd + pHalf, color.new(pCol, 45), "dotted", 1, true)
+        lnPMid := replaceLine(lnPMid, px1, pStart,          x2, pEnd,          color.new(pCol, 30), "dashed", 1, true)
+        lnPDn  := replaceLine(lnPDn,  px1, pStart - pHalf, x2, pEnd - pHalf, color.new(pCol, 45), "dotted", 1, true)
     else
         if not na(lnPUp)
             line.delete(lnPUp)
@@ -235,6 +289,8 @@ if barstate.islast
             line.delete(lnPDn)
             lnPDn := na
 
+    // Steepening up, easing up, steepening down, easing down, or flat.
+    // The five glyphs are the arrows drawn at the start of the channel.
     if showArrow
         string arrowTxt = slopeUp ? (slopeAcc ? "⇑" : "⇗") : slopeDn ? (slopeAcc ? "⇓" : "⇘") : "⇒"
         float labY = slopeUp ? dnStart : slopeDn ? upStart : yStart
@@ -252,16 +308,19 @@ if barstate.islast
 
 // =============================================================================
 // DASHBOARD
+// Pine has no pixel nudge for a table, and a var table stays in the
+// corner it was first built in. set_position on the last bar puts it
+// back at middle-right if the chart layout moved it.
 // =============================================================================
 
-var table dash = table.new(position.middle_right, 2, 8, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
+var table dash = table.new(position.middle_right, 2, 9, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
 if showDash and barstate.islast
     table.set_position(dash, position.middle_right)
     string dirStr = slopeUp ? "UP" : slopeDn ? "DOWN" : "FLAT"
     string accStr = slopeAcc ? "accelerating" : "slowing"
-    string brkStr = outOfChannel == 0 ? "LOW" : outOfChannel == 2 ? "HIGH" : "IN"
+    string brkStr = outOfChannel == BRK_LOW ? "LOW" : outOfChannel == BRK_HIGH ? "HIGH" : "IN"
     string sideStr = close > midNow ? "ABOVE" : close < midNow ? "BELOW" : "ON"
-    color brkCol = outOfChannel == -1 ? color.new(#F8FAFC, 0) : colBrk
+    color brkCol = outOfChannel == BRK_IN ? color.new(#F8FAFC, 0) : colBrk
     color sideCol = close > midNow ? colUp : close < midNow ? colDn : colMid
     table.cell(dash, 0, 0, "Slope", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 0, dirStr, text_color = trendCol, text_size = size.normal)
@@ -279,15 +338,20 @@ if showDash and barstate.islast
     table.cell(dash, 1, 6, brkStr, text_color = brkCol, text_size = size.small)
     table.cell(dash, 0, 7, "Side", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 7, sideStr, text_color = sideCol, text_size = size.small)
+    table.cell(dash, 0, 8, "Rev", text_color = color.new(#94A3B8, 0), text_size = size.small)
+    table.cell(dash, 1, 8, scriptRev, text_color = color.new(#F8FAFC, 0), text_size = size.small)
 
 // =============================================================================
 // ALERTS
+// barstate.isconfirmed is true on every historical bar, and on a
+// realtime bar only when that bar closes. These five conditions
+// therefore confirm the same way TRSv550 does. Titles and messages
+// are unchanged so an existing TradingView alert still maps.
 // =============================================================================
 
 bool trendFlipUp = math.sign(slope) != math.sign(slope[1]) and slopeUp
 bool trendFlipDn = math.sign(slope) != math.sign(slope[1]) and slopeDn
 
-// Confirmed bar only. Historical bars are already confirmed.
 bool barClosed = barstate.isconfirmed
 bool brokeAlert = justBroke and barClosed
 bool upAlert = trendFlipUp and barClosed
