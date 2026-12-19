@@ -307,7 +307,7 @@ if na(dash) or na(dashKey) or dashKey != nextDashKey
     dashKey := nextDashKey
     dash := table.new(position.top_right, 2, 9, bgcolor = color.new(#0F172A, 15), border_width = 1, border_color = color.new(#334155, 0))
 if ShowDash and barstate.islast and not na(dash)
-    string gap = "\u2003\u2003"
+    string gap = "  "
     scoreCol = na(tradeSignal) ? color.new(#94A3B8, 0) : tradeSignal > strongBound ? color.new(#14B8A6, 0) : tradeSignal < 0 ? color.new(#E11D48, 0) : color.new(#F8FAFC, 0)
     table.cell(dash, 0, 0, "Score", text_color = color.new(#94A3B8, 0), text_size = size.small)
     table.cell(dash, 1, 0, fmtNum(tradeSignal) + gap, text_color = scoreCol, text_size = size.normal)
