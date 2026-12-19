@@ -1,12 +1,13 @@
 //@version=6
 // LinReg Channel - residual sigma regression channel
-// Rev:     1.1
+// Rev:     1.2
 // Source:  tradingview/source/LinReg_Channel.pine
 // Built from LonesomeTheBlue (channel math) and ChartPrime (heatmap,
 // projection, fibs, break freeze, pivot marks). Those two files are
 // left unchanged.
 //
 // History (America/Phoenix):
+// Rev 1.2  2026-12-18 18:24 MT  Add Dashboard Position input (default Bottom Right).
 // Rev 1.1  2026-12-15 16:51 MT  Sigma on the drawn line; alerts on bar close.
 // Rev 1.0  2026-11-23 17:05 MT  Merged channel. First tracked revision.
 //
@@ -23,8 +24,9 @@
 //        freeze, and pivot marks are on. Fibonacci levels and the future
 //        projection stay off until turned on.
 //
-// Panel: middle of the right edge. Pine tables have no pixel offset, and
-//        a var table keeps the corner it was first created in, so the last
+// Panel: configurable corner via Dashboard Position (default Bottom Right
+//        so it stays clear of TRSv550 at Top Right). Pine tables have no
+//        pixel offset, and a var table keeps its initial corner, so the last
 //        bar calls table.set_position. The last row is this revision.
 //
 // Slope  UP, DOWN, or FLAT. Sign of the regression over Len bars.
@@ -56,8 +58,8 @@ indicator(
      max_lines_count = 50,
      max_labels_count = 10)
 
-// Keep this string in step with the Rev 1.1 line in the header.
-string scriptRev = "1.1"
+// Keep this string in step with the Rev 1.2 line in the header.
+string scriptRev = "1.2"
 
 // =============================================================================
 // INPUTS
@@ -91,6 +93,9 @@ showBroken = input.bool(true, "Freeze Broken Channel", group = GRP_EXTRA)
 showFib    = input.bool(false, "Fibonacci Levels", group = GRP_EXTRA)
 showMarks  = input.bool(true, "Pivot Break Markers", group = GRP_EXTRA)
 showDash   = input.bool(true, "Dashboard", group = GRP_EXTRA)
+dashPos    = input.string("Bottom Right", "Dashboard Position",
+     options = ["Top Right", "Middle Right", "Bottom Right", "Top Left", "Middle Left", "Bottom Left"],
+     group = GRP_EXTRA)
 
 showProj   = input.bool(false, "Future Projection", group = GRP_PROJ,
      tooltip = "Shorter-window regression extended to the right.")
@@ -309,13 +314,24 @@ if barstate.islast
 // =============================================================================
 // DASHBOARD
 // Pine has no pixel nudge for a table, and a var table stays in the
-// corner it was first built in. set_position on the last bar puts it
-// back at middle-right if the chart layout moved it.
+// corner it was first built in. set_position on the last bar moves it
+// whenever Dashboard Position changes.
 // =============================================================================
 
-var table dash = table.new(position.middle_right, 2, 9, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
+tablePos(string p) =>
+    switch p
+        "Top Right"    => position.top_right
+        "Middle Right" => position.middle_right
+        "Bottom Right" => position.bottom_right
+        "Top Left"     => position.top_left
+        "Middle Left"  => position.middle_left
+        => position.bottom_left
+
+var table dash = table.new(tablePos(dashPos), 2, 9, bgcolor = color.new(#0F172A, 12), border_width = 1, border_color = color.new(#334155, 0))
+if barstate.islast and not showDash
+    table.clear(dash, 0, 0, 1, 8)
 if showDash and barstate.islast
-    table.set_position(dash, position.middle_right)
+    table.set_position(dash, tablePos(dashPos))
     string dirStr = slopeUp ? "UP" : slopeDn ? "DOWN" : "FLAT"
     string accStr = slopeAcc ? "accelerating" : "slowing"
     string brkStr = outOfChannel == BRK_LOW ? "LOW" : outOfChannel == BRK_HIGH ? "HIGH" : "IN"
