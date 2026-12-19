@@ -1,5 +1,6 @@
 //@version=6
 // LinReg Channel - residual sigma regression channel
+// Author:  @TraderRambo
 // Rev:     1.2
 // Source:  tradingview/source/LinReg_Channel.pine
 // Built from LonesomeTheBlue (channel math) and ChartPrime (heatmap,
