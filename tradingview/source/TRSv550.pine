@@ -1,6 +1,7 @@
 //@version=6
 // TRSv550 - Technical Ratings strategy
-// Revised: 2026-11-23 17:05 MT
+// Author:  @TraderRambo
+// Revised: 2026-12-18 19:36 MT
 // Source:  tradingview/source/TRSv550.pine
 // Previous revision: TRSv549.pine (left unchanged).
 //
@@ -80,6 +81,9 @@ Use_Only_Sell = input.bool(false, "Shorts Only", group = GRP_CORE)
 exitMode = input.string("ATR", "Exit Mode", options = ["Off", "ATR", "Fixed $"], group = GRP_RISK,
      tooltip = "ATR = multiples of ATR. Fixed $ = dollar stop/target converted to ticks from position size (adolgov method).")
 
+Use_TP = input.bool(false, "Use Take Profit", group = GRP_RISK,
+     tooltip = "Off lets winners run on the trailing stop and opposite-consensus flip without a fixed take-profit ceiling.")
+
 atrLen          = input.int(14, "ATR Length", minval = 1, group = GRP_ATR)
 slMult          = input.float(2.0, "Stop Loss (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
 tpMult          = input.float(3.0, "Take Profit (xATR)", minval = 0.1, step = 0.1, group = GRP_ATR)
@@ -116,9 +120,9 @@ warnBelowZero = input.bool(true, "Warn When Score Turns Negative", group = GRP_A
 // v550: invalid direction or trail settings stop the script instead of trading a config that cannot do what it says.
 if Use_Only_Buy and Use_Only_Sell
     runtime.error("Longs Only and Shorts Only cannot both be on.")
-if exitMode == "ATR" and Use_Trail and trailActMult >= tpMult
+if exitMode == "ATR" and Use_TP and Use_Trail and trailActMult >= tpMult
     runtime.error("Trail activation (xATR) must be below take profit (xATR). At or beyond the target, the trail never engages.")
-if exitMode == "Fixed $" and useMoneyTrail and trailActMoney >= tpMoney
+if exitMode == "Fixed $" and Use_TP and useMoneyTrail and trailActMoney >= tpMoney
     runtime.error("Trail activation $$ must be below take profit $$. At or beyond the target, the trail never engages.")
 
 // =============================================================================
@@ -204,14 +208,14 @@ bool useTrail = false
 
 if exitMode == "ATR"
     slTicks  := (slMult * entryAtr) / syminfo.mintick
-    tpTicks  := (tpMult * entryAtr) / syminfo.mintick
+    tpTicks  := Use_TP ? (tpMult * entryAtr) / syminfo.mintick : na
     useTrail := Use_Trail
     if Use_Trail
         trailAct := (trailActMult * entryAtr) / syminfo.mintick
         trailOff := (trailOffsetMult * entryAtr) / syminfo.mintick
 else if exitMode == "Fixed $"
     slTicks  := moneyToTicks(slMoney, qtyForMoney)
-    tpTicks  := moneyToTicks(tpMoney, qtyForMoney)
+    tpTicks  := Use_TP ? moneyToTicks(tpMoney, qtyForMoney) : na
     useTrail := useMoneyTrail
     if useMoneyTrail
         trailAct := moneyToTicks(trailActMoney, qtyForMoney)
@@ -232,7 +236,7 @@ if shortSignal
 // v550: arm the exit on the signal bar, while position_size is still 0.
 // Gating on position_size waited until the next bar. Orders fill on that bar's
 // close (strategy Properties), so the stop was not active for the first bar.
-bool ticksReady = not na(slTicks) and not na(tpTicks)
+bool ticksReady = not na(slTicks) and (not Use_TP or not na(tpTicks))
 bool armLong = useExits and ticksReady and (longSignal or strategy.position_size > 0)
 bool armShort = useExits and ticksReady and (shortSignal or strategy.position_size < 0)
 
