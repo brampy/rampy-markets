@@ -1,5 +1,6 @@
 //@version=6
 // Supertrend — guarded ATR trailing band
+// Author:  @TraderRambo
 // Revised: 2026-11-24 00:18 MT
 // Source:  tradingview/source/Supertrend.pine
 //

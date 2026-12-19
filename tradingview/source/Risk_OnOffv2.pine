@@ -1,5 +1,6 @@
 //@version=6
 // Risk On/Off v2 - market regime from Technical Ratings
+// Author:  @TraderRambo
 // Revised: 2026-11-23 17:11 MT
 // Source:  tradingview/source/Risk_OnOffv2.pine
 // Previous revision: Risk_OnOff.pine (orders of that file are unchanged;
