@@ -1,0 +1,212 @@
+//@version=6
+// This work is licensed under a Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0) https://creativecommons.org/licenses/by-nc-sa/4.0/
+// Original: 2B Reversal Pattern (Expo) © Zeiierman
+// Author:  @TraderRambo
+// Revised: 2026-12-21 MT
+//
+// Cleaned-up Pine v6 port of Zeiierman's "2B Reversal Pattern (Expo)".
+// Changes from the v5 original:
+//   - Setup direction is tracked (boDir), so a failed top only fires on a
+//     cross back below the breakout bar's low, and a failed bottom only on a
+//     cross back above the breakdown bar's high.
+//   - Pending lines are held by their own references instead of lines.pop(),
+//     so cancelling a setup never deletes a completed pattern's line.
+//   - A setup cancelled early (cross before Minimum Break Length) or replaced
+//     by a newer breakout now removes its pending lines too.
+//   - The pending level line is extended with line.set_x2() instead of being
+//     deleted and redrawn on every bar.
+//   - Confirmed Bar Only (default on) makes signals and state changes wait
+//     for the bar close, so triangles and alerts do not flash mid-bar.
+//   - Minimum Break Length above Maximum Break Length raises a clear error.
+//   - Completed lines are capped so the oldest are removed cleanly.
+//   - Show Active Pivots (default on) draws subtle dotted guide lines at the
+//     current unbroken pivot high and pivot low being watched.
+//   - A snap-back on the bar right after the breakout (age 1) is now detected,
+//     so Minimum Break Length = 1 works as labeled.
+
+indicator("2B Reversal Pattern", shorttitle = "2B Reversal", overlay = true, max_lines_count = 500)
+
+// Inputs
+t1 = "Bars to the left and right used to confirm a pivot high or low."
+t2 = "Fewest bars after the breakout before a snap-back can count as a 2B reversal."
+t3 = "Most bars after the breakout allowed for the snap-back. A setup older than this is cancelled."
+t4 = "When on, setups, triangles and alerts update only when the bar closes, so nothing flashes mid-bar."
+t5 = "Draw the dashed pivot line and the pending breakout-level line."
+
+prd         = input.int(20, "Period", minval = 1, tooltip = t1)
+minLen      = input.int(3, "Minimum Break Length", minval = 1, tooltip = t2)
+maxLen      = input.int(10, "Maximum Break Length", minval = 1, tooltip = t3)
+confirmOnly = input.bool(true, "Confirmed Bar Only", tooltip = t4)
+showLines   = input.bool(true, "Show Pattern Lines", tooltip = t5)
+showPivots  = input.bool(true, "Show Active Pivots", tooltip = "Draw subtle dotted lines at the current unbroken pivot high and pivot low being watched for a breakout.")
+bUp  = input.color(#6ce5a0, "Bullish", inline = "col")
+bDn  = input.color(#f23645, "Bearish", inline = "col")
+pCol = input.color(color.aqua, "Pending", inline = "col")
+
+if minLen > maxLen
+    runtime.error("Minimum Break Length must be <= Maximum Break Length.")
+
+// Constants
+int MAX_KEPT_LINES = 480
+
+// State
+// Pine functions cannot reassign global variables, so the setup state lives in
+// a user-defined type and the helpers are methods on it.
+type Setup
+    float bo    = na
+    int   boL   = na
+    int   boDir = 0      // +1 = broke above pivot high (watch for failed top); -1 = broke below pivot low (watch for failed bottom); 0 = none
+    line  pendingPivot = na   // dashed line at the broken pivot level
+    line  activeLine   = na   // solid pending line at the breakout bar's low/high
+
+var Setup st = Setup.new()
+var float ph  = na
+var float pl  = na
+var int   phL = na
+var int   plL = na
+var array<line> lines = array.new<line>()   // completed pattern lines
+var line livePhLine = na   // dotted guide at the unbroken pivot high
+var line livePlLine = na   // dotted guide at the unbroken pivot low
+
+int b = bar_index
+
+// Helpers
+// Remove the pending setup and its lines, and reset the setup state.
+method clearPending(Setup this) =>
+    if not na(this.pendingPivot)
+        line.delete(this.pendingPivot)
+    if not na(this.activeLine)
+        line.delete(this.activeLine)
+    this.pendingPivot := na
+    this.activeLine   := na
+    this.bo    := na
+    this.boL   := na
+    this.boDir := 0
+
+// Release references to finished lines without deleting them, and reset the setup state.
+method releasePending(Setup this) =>
+    this.pendingPivot := na
+    this.activeLine   := na
+    this.bo    := na
+    this.boL   := na
+    this.boDir := 0
+
+// Keep a finished line and drop the oldest kept lines past the cap.
+keepLine(line ln) =>
+    if not na(ln)
+        lines.push(ln)
+    while lines.size() > MAX_KEPT_LINES
+        line old = lines.shift()
+        line.delete(old)
+
+// Pivots (global scope, every bar)
+float pvtHi = ta.pivothigh(high, prd, prd)
+float pvtLo = ta.pivotlow(low, prd, prd)
+
+// barstate.isconfirmed is true on every historical bar; on the realtime bar it
+// is true only on the closing update. Gating state changes on barReady keeps
+// realtime state identical to what the closed bar will show.
+bool barReady = not confirmOnly or barstate.isconfirmed
+
+if barReady
+    if not na(pvtHi)
+        ph  := high[prd]
+        phL := b[prd]
+        if not na(livePhLine)
+            line.delete(livePhLine)
+            livePhLine := na
+        if showPivots
+            livePhLine := line.new(phL, ph, b, ph, color = color.new(bDn, 55), style = line.style_dotted, width = 1)
+    if not na(pvtLo)
+        pl  := low[prd]
+        plL := b[prd]
+        if not na(livePlLine)
+            line.delete(livePlLine)
+            livePlLine := na
+        if showPivots
+            livePlLine := line.new(plL, pl, b, pl, color = color.new(bUp, 55), style = line.style_dotted, width = 1)
+
+// Crosses (global scope, every bar, after the pivot update so they see this bar's pivots)
+bool xUpPh = ta.crossover(close, ph)
+bool xDnPl = ta.crossunder(close, pl)
+
+bool breakoutup = false
+bool breakoutdn = false
+
+// Pattern detection
+if barReady
+    // 1) Active setup
+    if st.boDir != 0
+        int age = b - st.boL
+        // Direct comparison against the fixed setup level, so a snap-back on the
+        // bar right after the breakout (age 1) is caught when minLen = 1.
+        bool failTop    = st.boDir == 1 and not na(st.bo) and close < st.bo and close[1] >= st.bo
+        bool failBottom = st.boDir == -1 and not na(st.bo) and close > st.bo and close[1] <= st.bo
+        if failTop or failBottom
+            if age >= minLen and age <= maxLen
+                if failTop
+                    breakoutdn := true
+                else
+                    breakoutup := true
+                color doneCol = failTop ? bDn : bUp
+                if not na(st.activeLine)
+                    line.set_x2(st.activeLine, b)
+                    line.set_color(st.activeLine, doneCol)
+                keepLine(st.pendingPivot)
+                keepLine(st.activeLine)
+                st.releasePending()
+            else
+                // Snap-back too early (or too late): setup failed, remove its lines.
+                st.clearPending()
+        else if age > maxLen
+            st.clearPending()
+        else if not na(st.activeLine)
+            line.set_x2(st.activeLine, b)
+
+    // 2) New breakouts
+    if xUpPh
+        if st.boDir != 0
+            st.clearPending()
+        st.bo    := low
+        st.boL   := b
+        st.boDir := 1
+        if showLines
+            st.pendingPivot := line.new(phL, ph, b, ph, color = pCol, style = line.style_dashed)
+            st.activeLine   := line.new(b, st.bo, b, st.bo, color = pCol, style = line.style_solid, width = 2)
+        ph := na
+        if not na(livePhLine)
+            line.delete(livePhLine)
+            livePhLine := na
+    else if xDnPl
+        if st.boDir != 0
+            st.clearPending()
+        st.bo    := high
+        st.boL   := b
+        st.boDir := -1
+        if showLines
+            st.pendingPivot := line.new(plL, pl, b, pl, color = pCol, style = line.style_dashed)
+            st.activeLine   := line.new(b, st.bo, b, st.bo, color = pCol, style = line.style_solid, width = 2)
+        pl := na
+        if not na(livePlLine)
+            line.delete(livePlLine)
+            livePlLine := na
+
+// Extend the live pivot guides to the current bar.
+if not na(ph) and not na(livePhLine)
+    line.set_x2(livePhLine, b)
+if not na(pl) and not na(livePlLine)
+    line.set_x2(livePlLine, b)
+
+// Plots
+plotshape(breakoutup, title = "Breakout Up", color = bUp, style = shape.triangleup, location = location.belowbar, size = size.small)
+plotshape(breakoutdn, title = "Breakout Down", color = bDn, style = shape.triangledown, location = location.abovebar, size = size.small)
+
+// Alerts
+alertFreq = confirmOnly ? alert.freq_once_per_bar_close : alert.freq_once_per_bar
+if breakoutup
+    alert("2B Reversal: Breakout Up (failed breakdown)", alertFreq)
+if breakoutdn
+    alert("2B Reversal: Breakout Down (failed breakout)", alertFreq)
+
+alertcondition(breakoutup, "Breakout Up", "2B Reversal: Breakout Up (failed breakdown)")
+alertcondition(breakoutdn, "Breakout Down", "2B Reversal: Breakout Down (failed breakout)")
