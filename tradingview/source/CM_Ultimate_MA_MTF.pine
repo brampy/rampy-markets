@@ -1,0 +1,82 @@
+//@version=6
+// CM_Ultimate_MA_MTF - Pine v6 update
+// Original: ChrisMoody, 2014-04-24
+// Author:  @TraderRambo
+//
+// Fixes in this version:
+//   1. 2nd MA set to TEMA now uses its own length.
+//   2. 2nd MA color follows its own direction.
+//   3. Higher timeframe values use the last CLOSED bar of that timeframe,
+//      so past bars cannot see a close before it happened.
+//   4. Direction (color) is measured in the average's own timeframe bars.
+// A timeframe lower than the chart is rejected.
+indicator("CM_Ultimate_MA_MTF", shorttitle="CM_Ultimate_MA_MTF", overlay=true)
+
+// ---------------- Inputs ----------------
+src           = input.source(close, "Source")
+useCurrentRes = input.bool(true, "Use Current Chart Timeframe?")
+resCustom     = input.timeframe("D", "Different Timeframe (uncheck box above)")
+len           = input.int(20, "MA Length", minval=1)
+atype         = input.string("SMA", "MA Type", options=["SMA", "EMA", "WMA", "Hull", "VWMA", "RMA", "TEMA"])
+cc            = input.bool(true, "Change Color Based On Direction?")
+smoothe       = input.int(2, "Color Smoothing (1 = none)", minval=1, maxval=10)
+doma2         = input.bool(false, "Show 2nd MA")
+len2          = input.int(50, "2nd MA Length", minval=1)
+atype2        = input.string("SMA", "2nd MA Type", options=["SMA", "EMA", "WMA", "Hull", "VWMA", "RMA", "TEMA"])
+cc2           = input.bool(true, "Change 2nd MA Color Based On Direction?")
+sd            = input.bool(false, "Show Crosses of the Two MAs (works with 2nd MA hidden)")
+
+// ---------------- Timeframe ----------------
+string tf = useCurrentRes ? timeframe.period : resCustom
+bool htf  = timeframe.in_seconds(tf) > timeframe.in_seconds(timeframe.period)
+if timeframe.in_seconds(tf) < timeframe.in_seconds(timeframe.period)
+    runtime.error("Pick a timeframe equal to or higher than the chart's.")
+
+// ---------------- Averages ----------------
+f_ma(float s, simple int n, simple string t) =>
+    float mSma  = ta.sma(s, n)
+    float mEma  = ta.ema(s, n)
+    float mWma  = ta.wma(s, n)
+    float mHull = ta.wma(2 * ta.wma(s, math.max(int(n / 2), 1)) - mWma, math.max(int(math.round(math.sqrt(n))), 1))
+    float mVwma = ta.vwma(s, n)
+    float mRma  = ta.rma(s, n)
+    float e2    = ta.ema(mEma, n)
+    float e3    = ta.ema(e2, n)
+    float mTema = 3 * (mEma - e2) + e3
+    switch t
+        "SMA"  => mSma
+        "EMA"  => mEma
+        "WMA"  => mWma
+        "Hull" => mHull
+        "VWMA" => mVwma
+        "RMA"  => mRma
+        => mTema
+
+f_calc(simple int n, simple string t) =>
+    float m = f_ma(src, n, t)
+    bool up = m >= m[smoothe]
+    [m, up]
+
+// Previous bar of the requested timeframe (used with lookahead on = no repaint)
+f_closed(simple int n, simple string t) =>
+    [m, up] = f_calc(n, t)
+    [m[1], up[1]]
+
+[m1c, up1c] = f_calc(len, atype)
+[m2c, up2c] = f_calc(len2, atype2)
+[m1h, up1h] = request.security(syminfo.tickerid, tf, f_closed(len, atype), lookahead=barmerge.lookahead_on)
+[m2h, up2h] = request.security(syminfo.tickerid, tf, f_closed(len2, atype2), lookahead=barmerge.lookahead_on)
+
+float out1 = htf ? m1h : m1c
+float out2 = htf ? m2h : m2c
+bool  up1  = htf ? up1h : up1c
+bool  up2  = htf ? up2h : up2c
+
+color col1 = cc  ? (up1 ? color.lime : color.red) : color.aqua
+color col2 = cc2 ? (up2 ? color.lime : color.red) : color.aqua
+bool crossed = ta.cross(out1, out2)
+
+// ---------------- Plots ----------------
+plot(out1, title="Moving Average", color=col1, linewidth=4)
+plot(doma2 ? out2 : na, title="2nd Moving Average", color=col2, style=plot.style_circles, linewidth=4)
+plot(sd and crossed ? out2 : na, title="MA Cross", color=color.yellow, style=plot.style_cross, linewidth=5)

@@ -1,0 +1,33 @@
+//@version=6
+// Saty Volume Stack - Pine v6 update
+// Copyright (C) 2022-2025 Saty Mahajan (original)
+// Author:  @TraderRambo (v6 update)
+//
+// "Buy" and "sell" volume are estimates from where price closed inside
+// the bar's range, not actual buying and selling.
+// Column height is total volume. The losing side is drawn from zero, so the
+// winning side shows on top. The table lists the winner's share first.
+// A bar with high equal to low is split 50/50.
+indicator("Saty Volume Stack", format = format.volume)
+
+showAvg = input.bool(false, "Show Average")
+avgLen  = input.int(10, "Average Length", minval = 1)
+
+float rng      = high - low
+float buyShare = rng > 0 ? (close - low) / rng : 0.5
+float buyVol   = volume * buyShare
+float sellVol  = volume - buyVol
+bool  buyWins  = buyShare >= 0.5
+
+color winColor  = buyWins ? color.green : color.red
+color loseColor = buyWins ? color.red : color.green
+
+plot(volume, title = "Winning Side", style = plot.style_columns, color = winColor)
+plot(math.min(buyVol, sellVol), title = "Losing Side", style = plot.style_columns, color = loseColor)
+plot(ta.sma(volume, avgLen), title = "Average Volume", color = showAvg ? color.white : na, linewidth = 2)
+
+var table tbl = table.new(position.top_right, 2, 1)
+if barstate.islast
+    float winPct = math.max(buyShare, 1 - buyShare) * 100
+    table.cell(tbl, 0, 0, str.tostring(winPct, "#.#") + "%", bgcolor = winColor)
+    table.cell(tbl, 1, 0, str.tostring(100 - winPct, "#.#") + "%", bgcolor = loseColor)

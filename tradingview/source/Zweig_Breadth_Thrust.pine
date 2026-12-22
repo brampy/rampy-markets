@@ -1,0 +1,184 @@
+//@version=6
+// Zweig Breadth Thrust (advancing and declining issues)
+// Author:  @TraderRambo
+// Revised: 2026-12-21 MT
+//
+// Market: choose NYSE (default, Zweig's original), NASDAQ, AMEX, or
+// All three combined. Combined sums the advances and sums the declines
+// across NYSE, NASDAQ and AMEX before taking the ratio.
+// Issues symbols: NYSE INDEX:ADVN / DECN, NASDAQ INDEX:ADVQ / DECQ,
+//                 AMEX INDEX:ADVA / DECA.
+//
+// Classic rule: the 10-day EMA of advances / (advances + declines) goes from
+// below 0.40 to above 0.615 within 10 trading days.
+// Daily data is processed day by day, so the signal is the same on 1D, 1W and 1M
+// charts. Intraday charts are not supported.
+// Signals on a bar that is still open can change until it closes.
+// For the earliest confirmed alert, set it on a 1D chart, "Once Per Bar Close".
+//
+// Optional volume blend (off by default, not classic Zweig) averages the
+// issues ratio with the up / (up + down) volume ratio of the same market.
+// Volume symbols: NYSE INDEX:NVLU / NVLD, NASDAQ INDEX:QVLU / QVLD,
+//                 AMEX INDEX:AVLU / AVLD. Combined sums up volume and sums
+//                 down volume across the three.
+//
+// Combined matches the three markets by date, so a missing day in one market
+// cannot shift the others. A combined day counts only if all three markets
+// have advances and declines for it.
+
+indicator("Zweig Breadth Thrust", shorttitle = "Zweig BT", overlay = false)
+
+// Inputs
+MKT_NYSE = "NYSE"
+MKT_NASD = "NASDAQ"
+MKT_AMEX = "AMEX"
+MKT_ALL  = "All three combined"
+
+market  = input.string(MKT_NYSE, "Market", options = [MKT_NYSE, MKT_NASD, MKT_AMEX, MKT_ALL],
+     tooltip = "NYSE is Zweig's original. All three combined sums advances and sums declines across NYSE, NASDAQ and AMEX. The optional volume blend uses the same market.")
+emaLen  = input.int(10, "EMA Length (days)", minval = 1)
+window  = input.int(10, "Max Days From Low to High", minval = 1)
+lowTh   = input.float(0.40, "Low Threshold", minval = 0, maxval = 1, step = 0.005)
+highTh  = input.float(0.615, "High Threshold", minval = 0, maxval = 1, step = 0.005)
+useVol  = input.bool(false, "Blend Up/Down Volume (not classic Zweig)")
+
+if timeframe.isintraday
+    runtime.error("Zweig Breadth Thrust needs a daily or higher chart.")
+
+bool isAll = market == MKT_ALL
+bool isQ   = market == MKT_NASD
+bool isA   = market == MKT_AMEX
+
+// Daily data: one array of daily values per chart bar
+// NYSE
+array<float> advN = request.security_lower_tf("INDEX:ADVN", "D", close)
+array<float> decN = request.security_lower_tf("INDEX:DECN", "D", close)
+array<float> upvN = request.security_lower_tf("INDEX:NVLU", "D", close)
+array<float> dnvN = request.security_lower_tf("INDEX:NVLD", "D", close)
+// NASDAQ
+array<float> advQ = request.security_lower_tf("INDEX:ADVQ", "D", close)
+array<float> decQ = request.security_lower_tf("INDEX:DECQ", "D", close)
+array<float> upvQ = request.security_lower_tf("INDEX:QVLU", "D", close)
+array<float> dnvQ = request.security_lower_tf("INDEX:QVLD", "D", close)
+// AMEX
+array<float> advA = request.security_lower_tf("INDEX:ADVA", "D", close)
+array<float> decA = request.security_lower_tf("INDEX:DECA", "D", close)
+array<float> upvA = request.security_lower_tf("INDEX:AVLU", "D", close)
+array<float> dnvA = request.security_lower_tf("INDEX:AVLD", "D", close)
+// Dates, used only to line up the three markets when combined
+array<int> timN = request.security_lower_tf("INDEX:ADVN", "D", time)
+array<int> timQ = request.security_lower_tf("INDEX:ADVQ", "D", time)
+array<int> timA = request.security_lower_tf("INDEX:ADVA", "D", time)
+
+// Helpers (read only; they do not change any global variable)
+getF(array<float> a, int i) =>
+    i >= 0 and i < a.size() ? a.get(i) : na
+
+// Index of daily bar t in a time array, or -1 if that day is missing
+findDay(array<int> times, int t) =>
+    int idx = -1
+    if times.size() > 0
+        for j = 0 to times.size() - 1
+            if times.get(j) == t
+                idx := j
+                break
+    idx
+
+// State, advanced one trading day at a time
+var float ema      = na
+var int   dayNum   = 0
+var int   lastLow  = na
+var bool  armed    = false
+
+bool thrust = false
+
+if isAll
+    // Combined: walk NYSE's days and find the same date in NASDAQ and AMEX
+    int nDays = timN.size()
+    if nDays > 0
+        for i = 0 to nDays - 1
+            int t  = timN.get(i)
+            int iq = findDay(timQ, t)
+            int ia = findDay(timA, t)
+            float aN = getF(advN, i)
+            float dN = getF(decN, i)
+            float aQ = getF(advQ, iq)
+            float dQ = getF(decQ, iq)
+            float aA = getF(advA, ia)
+            float dA = getF(decA, ia)
+            if iq >= 0 and ia >= 0 and not na(aN) and not na(aQ) and not na(aA) and not na(dN) and not na(dQ) and not na(dA)
+                float adv = aN + aQ + aA
+                float dec = dN + dQ + dA
+                if adv + dec > 0
+                    float ratio = adv / (adv + dec)
+                    if useVol
+                        float uN = getF(upvN, i)
+                        float vN = getF(dnvN, i)
+                        float uQ = getF(upvQ, iq)
+                        float vQ = getF(dnvQ, iq)
+                        float uA = getF(upvA, ia)
+                        float vA = getF(dnvA, ia)
+                        if not na(uN) and not na(uQ) and not na(uA) and not na(vN) and not na(vQ) and not na(vA)
+                            float upv = uN + uQ + uA
+                            float dnv = vN + vQ + vA
+                            if upv + dnv > 0
+                                ratio := (ratio + upv / (upv + dnv)) / 2
+                    float alpha = 2.0 / (emaLen + 1)
+                    ema    := na(ema) ? ratio : alpha * ratio + (1 - alpha) * ema
+                    dayNum += 1
+                    if ema < lowTh
+                        lastLow := dayNum
+                        armed   := true
+                    if armed and dayNum - lastLow > window
+                        armed := false
+                    if armed and ema > highTh
+                        thrust := true
+                        armed  := false
+else
+    // Single market: same bar-by-bar pairing as the NYSE-only version
+    array<float> advArr = isQ ? advQ : isA ? advA : advN
+    array<float> decArr = isQ ? decQ : isA ? decA : decN
+    array<float> upvArr = isQ ? upvQ : isA ? upvA : upvN
+    array<float> dnvArr = isQ ? dnvQ : isA ? dnvA : dnvN
+    int n = math.min(advArr.size(), decArr.size())
+    if n > 0
+        for i = 0 to n - 1
+            float adv = advArr.get(i)
+            float dec = decArr.get(i)
+            if not na(adv) and not na(dec) and adv + dec > 0
+                float ratio = adv / (adv + dec)
+                if useVol and i < upvArr.size() and i < dnvArr.size()
+                    float upv = upvArr.get(i)
+                    float dnv = dnvArr.get(i)
+                    if not na(upv) and not na(dnv) and upv + dnv > 0
+                        ratio := (ratio + upv / (upv + dnv)) / 2
+                float alpha = 2.0 / (emaLen + 1)
+                ema    := na(ema) ? ratio : alpha * ratio + (1 - alpha) * ema
+                dayNum += 1
+                if ema < lowTh
+                    lastLow := dayNum
+                    armed   := true
+                if armed and dayNum - lastLow > window
+                    armed := false
+                if armed and ema > highTh
+                    thrust := true
+                    armed  := false
+
+// Plots
+plot(ema, "Breadth EMA", color = color.white, linewidth = 2)
+hline(lowTh, "Low Threshold", color = color.red, linestyle = hline.style_dotted)
+hline(highTh, "High Threshold", color = color.green, linestyle = hline.style_dotted)
+
+// Yellow: dipped below the low line and the window is still open. Green: thrust.
+bgcolor(thrust ? color.new(color.green, 40) : armed ? color.new(color.yellow, 85) : na)
+plotshape(thrust, "Thrust", style = shape.triangleup, location = location.bottom, color = color.lime, size = size.small, text = "ZBT")
+
+// Market name, top right of the pane
+var table mktTbl = table.new(position.top_right, 1, 1, bgcolor = color.new(#0F172A, 20))
+if barstate.islast
+    table.cell(mktTbl, 0, 0, market, text_color = color.new(#F8FAFC, 0), text_size = size.small)
+
+// Alerts
+if thrust
+    alert("Zweig Breadth Thrust triggered", alert.freq_once_per_bar_close)
+alertcondition(thrust, "Zweig Breadth Thrust", "Zweig Breadth Thrust triggered")
